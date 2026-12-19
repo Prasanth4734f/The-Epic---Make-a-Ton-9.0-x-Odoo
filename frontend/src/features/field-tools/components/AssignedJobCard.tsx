@@ -24,6 +24,7 @@ const STATUS_BADGE: Record<JobStatus, { label: string; className: string }> = {
 interface AssignedJobCardProps {
   job: AssignedJob;
   fuelLogsEnabled: boolean;
+  onViewDetails: (job: AssignedJob) => void;
   onStart: (job: AssignedJob) => void;
   onComplete: (job: AssignedJob) => void;
   onHourMeter: (job: AssignedJob) => void;
@@ -33,6 +34,7 @@ interface AssignedJobCardProps {
 export function AssignedJobCard({
   job,
   fuelLogsEnabled,
+  onViewDetails,
   onStart,
   onComplete,
   onHourMeter,
@@ -115,6 +117,14 @@ export function AssignedJobCard({
       )}
 
       <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+        <button
+          type="button"
+          onClick={() => onViewDetails(job)}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          Details
+        </button>
+
         {job.status === "assigned" && (
           <button
             type="button"

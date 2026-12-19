@@ -8,6 +8,7 @@ import { AssignedJobCard } from "./AssignedJobCard";
 import { FuelLogModal } from "./FuelLogModal";
 import { HourMeterModal } from "./HourMeterModal";
 import { JobCompletionModal } from "./JobCompletionModal";
+import { JobDetailModal } from "./JobDetailModal";
 import { JobStartModal } from "./JobStartModal";
 import { ToolCheckoutModal } from "./ToolCheckoutModal";
 import { ToolInventoryPanel } from "./ToolInventoryPanel";
@@ -36,6 +37,7 @@ export function OperatorDashboard() {
   } = useFieldTools();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("jobs");
+  const [detailTarget, setDetailTarget] = useState<AssignedJob | null>(null);
   const [startTarget, setStartTarget] = useState<AssignedJob | null>(null);
   const [completeTarget, setCompleteTarget] = useState<AssignedJob | null>(null);
   const [hourMeterTarget, setHourMeterTarget] = useState<AssignedJob | null>(null);
@@ -165,6 +167,7 @@ export function OperatorDashboard() {
                   key={job.id}
                   job={job}
                   fuelLogsEnabled={flags.fuelLogsEnabled}
+                  onViewDetails={setDetailTarget}
                   onStart={setStartTarget}
                   onComplete={setCompleteTarget}
                   onHourMeter={setHourMeterTarget}
@@ -182,6 +185,13 @@ export function OperatorDashboard() {
           />
         )}
       </div>
+
+      {detailTarget && (
+        <JobDetailModal
+          job={detailTarget}
+          onClose={() => setDetailTarget(null)}
+        />
+      )}
 
       {startTarget && (
         <JobStartModal

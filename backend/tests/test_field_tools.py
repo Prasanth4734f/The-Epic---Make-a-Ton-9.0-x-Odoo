@@ -389,3 +389,86 @@ def test_unauthorized_and_forbidden_access(test_context):
     all_jobs = client.get("/api/v1/operator/jobs")
     assert all_jobs.status_code == 200
     assert len(all_jobs.json()["data"]) == 3
+
+
+def test_query_filters_completion_timestamp_and_evidence_gating(test_context):
+    client, _repo, _actor, config = test_context
+
+    # Filter tools by status & category
+    avail_sprayers = client.get("/api/v1/tools?status=available&category=Sprayer")
+    assert avail_sprayers.status_code == 200
+    assert [t["id"] for t in avail_sprayers.json()["data"]] == ["tool-01"]
+
+    # Start job-102 at 08:00 UTC
+    assert (
+        client.post(
+            "/api/v1/jobs/job-102/start",
+            json={"started_at": "2026-12-19T08:00:00Z"},
+        ).status_code
+        == 200
+    )
+
+    # Filter jobs by status=in_progress
+    in_prog = client.get("/api/v1/operator/jobs?status=in_progress")
+    assert in_prog.status_code == 200
+    assert [j["id"] for j in in_prog.json()["data"]] == ["job-102"]
+
+    # Completion earlier than started_at rejected
+    res_early = client.post(
+        "/api/v1/jobs/job-102/complete",
+        json={"completed_at": "2026-12-19T07:00:00Z", "completed_area": 3.0},
+    )
+    assert res_early.status_code == 422
+
+    # Evidence refs gated when disabled
+    res_ev_disabled = client.post(
+        "/api/v1/jobs/job-102/complete",
+        json={"completed_area": 3.0, "evidence_refs": ["photo-1.jpg"]},
+    )
+    assert res_ev_disabled.status_code == 501
+
+    # Enable evidence refs and complete validly
+    config.enable_evidence_refs = True
+    res_ev_enabled = client.post(
+        "/api/v1/jobs/job-102/complete",
+        json={
+            "completed_at": "2026-12-19T09:30:00Z",
+            "completed_area": 3.0,
+            "evidence_refs": ["photo-1.jpg"],
+        },
+    )
+    assert res_ev_enabled.status_code == 200
+    assert res_ev_enabled.json()["data"]["evidence_refs"] == ["photo-1.jpg"]
+
+
+def test_cancelled_job_blocks_operations(test_context):
+    client, repo, _actor, _config = test_context
+    from app.services.field_tools.schemas import JobStatus
+
+    job = repo.get_job("job-101")
+    assert job is not None
+    job.status = JobStatus.CANCELLED
+    repo.save_job(job)
+
+    assert client.post("/api/v1/jobs/job-101/start", json={"start_hour_meter": 1242.0}).status_code == 409
+    assert client.post("/api/v1/jobs/job-101/complete", json={"completed_area": 2.0}).status_code == 409
+    assert (
+        client.post(
+            "/api/v1/jobs/job-101/hour-meter",
+            json={"reading_type": "start", "reading_value": 1242.0},
+        ).status_code
+        == 409
+    )
+
+
+def test_supervisor_can_return_checked_out_tool(test_context):
+    client, _repo, actor_holder, _config = test_context
+    actor_holder.actor = SUPERVISOR
+
+    res = client.post(
+        "/api/v1/tools/tool-03/return",
+        json={"condition_on_return": "fair", "notes": "Supervisor logged end-of-day return"},
+    )
+    assert res.status_code == 200
+    assert res.json()["data"]["tool"]["status"] == "available"
+    assert res.json()["data"]["transaction"]["status"] == "returned"

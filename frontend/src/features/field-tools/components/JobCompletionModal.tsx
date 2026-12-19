@@ -34,6 +34,7 @@ export function JobCompletionModal({
   const [condition, setCondition] = useState<EquipmentCondition>("good");
   const [farmerConfirmed, setFarmerConfirmed] = useState<boolean>(false);
   const [farmerNote, setFarmerNote] = useState<string>("");
+  const [evidenceText, setEvidenceText] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
   const [validationError, setValidationError] = useState<string | null>(null);
 
@@ -78,6 +79,13 @@ export function JobCompletionModal({
     if (flags.farmerConfirmationEnabled) {
       payload.farmer_confirmed = farmerConfirmed;
       payload.farmer_confirmation_note = farmerNote.trim() || undefined;
+    }
+
+    if (flags.evidenceRefsEnabled && evidenceText.trim() !== "") {
+      payload.evidence_refs = evidenceText
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean);
     }
 
     const res = await onSubmit(job.id, payload);
@@ -177,6 +185,21 @@ export function JobCompletionModal({
               onChange={(e) => setFarmerNote(e.target.value)}
               placeholder="Confirmation note (optional)"
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
+            />
+          </div>
+        )}
+
+        {flags.evidenceRefsEnabled && (
+          <div>
+            <label className="block text-xs font-medium text-slate-700">
+              Supporting Evidence References (comma-separated, optional)
+            </label>
+            <input
+              type="text"
+              value={evidenceText}
+              onChange={(e) => setEvidenceText(e.target.value)}
+              placeholder="e.g. photo-north-edge.jpg, voice-note-1.m4a"
+              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
         )}
