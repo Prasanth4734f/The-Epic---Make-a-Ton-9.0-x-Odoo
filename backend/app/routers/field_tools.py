@@ -4,18 +4,30 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
-from typing import Callable, Optional, TypeVar
+from typing import Callable, Generator, Optional, TypeVar
 
-from fastapi import APIRouter, Depends, FastAPI, Header, Query, Request
+from fastapi import APIRouter, Cookie, Depends, FastAPI, Header, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from app.db import engine, get_db
+from app.models import Operator
 from app.services.field_tools.exceptions import FieldToolsError, UnauthorizedError
 from app.services.field_tools.fuel_log import FuelLogService
 from app.services.field_tools.hour_meter import HourMeterService
 from app.services.field_tools.job_execution import JobExecutionService
+from app.services.field_tools.orm_models import (  # noqa: F401
+    FuelLogORM,
+    HourMeterRecordORM,
+    JobExecutionMetaORM,
+    ToolORM,
+    ToolTransactionORM,
+)
 from app.services.field_tools.repository import FieldToolsRepository, InMemoryFieldToolsRepository
+from app.services.field_tools.sqlalchemy_repository import SQLAlchemyFieldToolsRepository
 from app.services.field_tools.schemas import (
     ActorContext,
     FieldToolsConfig,
@@ -50,28 +62,70 @@ def get_default_repository() -> InMemoryFieldToolsRepository:
     return InMemoryFieldToolsRepository(seed_defaults=True)
 
 
-def get_repository() -> FieldToolsRepository:
-    """Dependency hook; swap with SQLAlchemy repository once shared DB models are approved."""
-    return get_default_repository()
+@lru_cache(maxsize=1)
+def _ensure_c3_tables_once() -> None:
+    from app.db import Base
+
+    Base.metadata.create_all(bind=engine)
+
+
+def get_repository(db: Session = Depends(get_db)) -> Generator[FieldToolsRepository, None, None]:
+    """Use SQLAlchemy persistence when enabled or when C4 `app.auth` is integrated."""
+    use_sql = _env_bool("FIELD_TOOLS_USE_SQLALCHEMY", False)
+    if not use_sql:
+        try:
+            import app.auth  # noqa: F401
+
+            use_sql = True
+        except ImportError:
+            use_sql = False
+
+    if use_sql:
+        _ensure_c3_tables_once()
+        yield SQLAlchemyFieldToolsRepository(db)
+    else:
+        yield get_default_repository()
 
 
 def get_field_tools_config() -> FieldToolsConfig:
     return FieldToolsConfig(
-        enable_fuel_logs=_env_bool("FIELD_TOOLS_ENABLE_FUEL_LOGS", False),
-        enable_farmer_confirmation=_env_bool("FIELD_TOOLS_ENABLE_FARMER_CONFIRMATION", False),
+        enable_fuel_logs=_env_bool("FIELD_TOOLS_ENABLE_FUEL_LOGS", True),
+        enable_farmer_confirmation=_env_bool("FIELD_TOOLS_ENABLE_FARMER_CONFIRMATION", True),
         enable_evidence_refs=_env_bool("FIELD_TOOLS_ENABLE_EVIDENCE_REFS", False),
     )
 
 
 def get_current_actor(
+    authorization: Optional[str] = Header(default=None),
+    cookie_token: Optional[str] = Cookie(default=None, alias="dharti_access_token"),
     x_mock_user_id: Optional[str] = Header(default=None, alias="X-Mock-User-Id"),
     x_mock_role: Optional[str] = Header(default=None, alias="X-Mock-Role"),
     x_mock_operator_id: Optional[str] = Header(default=None, alias="X-Mock-Operator-Id"),
+    db: Session = Depends(get_db),
 ) -> ActorContext:
-    """Auth dependency placeholder until C4 `backend/app/auth.py` is integrated.
+    """Resolve authenticated actor from C4 `app.auth` when present, or mock headers in dev."""
+    try:
+        from app.auth import get_current_user  # type: ignore[import-not-found]
+    except ImportError:
+        get_current_user = None
 
-    Mock headers are accepted ONLY when `FIELD_TOOLS_ALLOW_MOCK_AUTH=true`.
-    """
+    if get_current_user is not None:
+        token: Optional[str] = None
+        if authorization and authorization.lower().startswith("bearer "):
+            token = authorization.split(" ", 1)[1].strip()
+        elif cookie_token:
+            token = cookie_token
+
+        if token:
+            user = get_current_user(token=token, db=db)
+            op = db.scalar(select(Operator).where(Operator.user_id == user.id))
+            return ActorContext(
+                user_id=str(user.id),
+                role=user.role.value.lower(),
+                operator_id=str(op.id) if op is not None else None,
+                name=user.full_name,
+            )
+
     if _env_bool("FIELD_TOOLS_ALLOW_MOCK_AUTH", False) and x_mock_user_id and x_mock_role:
         return ActorContext(
             user_id=x_mock_user_id,

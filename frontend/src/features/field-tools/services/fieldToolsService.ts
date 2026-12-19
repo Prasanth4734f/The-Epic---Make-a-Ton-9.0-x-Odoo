@@ -26,9 +26,9 @@ const API_BASE_URL =
 
 export function getFieldToolsFeatureFlags(): FieldToolsFeatureFlags {
   return {
-    fuelLogsEnabled: process.env.NEXT_PUBLIC_ENABLE_FUEL_LOGS === "true",
+    fuelLogsEnabled: process.env.NEXT_PUBLIC_ENABLE_FUEL_LOGS !== "false",
     farmerConfirmationEnabled:
-      process.env.NEXT_PUBLIC_ENABLE_FARMER_CONFIRMATION === "true",
+      process.env.NEXT_PUBLIC_ENABLE_FARMER_CONFIRMATION !== "false",
     evidenceRefsEnabled: process.env.NEXT_PUBLIC_ENABLE_EVIDENCE_REFS === "true",
     // Default to isolated mock mode when Dispatch/Auth backend is not wired yet
     useMockData: process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS !== "false",
@@ -45,13 +45,30 @@ export class FieldToolsApiError extends Error {
   }
 }
 
+function getStoredAuthToken(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  try {
+    return window.localStorage.getItem("dharti_token");
+  } catch {
+    return null;
+  }
+}
+
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getStoredAuthToken();
+  const headers = new Headers(init?.headers);
+  if (!headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
+    headers,
     credentials: "include",
   });
 

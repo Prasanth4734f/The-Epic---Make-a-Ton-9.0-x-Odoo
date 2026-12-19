@@ -4,7 +4,15 @@ import test from "node:test";
 import {
   FieldToolsApiError,
   fieldToolsService,
+  getFieldToolsFeatureFlags,
 } from "../services/fieldToolsService";
+
+test("Sprint 1 feature flags enable fuel logs and farmer confirmation by default", () => {
+  const flags = getFieldToolsFeatureFlags();
+  assert.equal(flags.fuelLogsEnabled, true);
+  assert.equal(flags.farmerConfirmationEnabled, true);
+  assert.equal(flags.evidenceRefsEnabled, false);
+});
 
 test("mock mode lists assigned jobs and completes start -> complete lifecycle", async () => {
   process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS = "true";
@@ -72,12 +80,22 @@ test("mock mode enforces tool checkout conflicts and damaged returns", async () 
   assert.equal(returned.transaction.status, "returned");
 });
 
-test("live API mode surfaces backend API_CONTRACTS error envelope", async () => {
+test("live API mode sends dharti_token Bearer header and surfaces error envelope", async () => {
   process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS = "false";
   const originalFetch = globalThis.fetch;
+  const originalWindow = (globalThis as { window?: unknown }).window;
+  let capturedAuthHeader: string | null = null;
 
-  globalThis.fetch = (async () =>
-    new Response(
+  (globalThis as { window?: unknown }).window = {
+    localStorage: {
+      getItem: (key: string) => (key === "dharti_token" ? "jwt-test-token" : null),
+    },
+  };
+
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    capturedAuthHeader = headers.get("Authorization");
+    return new Response(
       JSON.stringify({
         success: false,
         error: {
@@ -86,15 +104,22 @@ test("live API mode surfaces backend API_CONTRACTS error envelope", async () => 
         },
       }),
       { status: 403, headers: { "Content-Type": "application/json" } }
-    )) as typeof fetch;
+    );
+  }) as typeof fetch;
 
   try {
     await assert.rejects(
       () => fieldToolsService.startJob("999", { start_hour_meter: 100 }),
       (err: unknown) => err instanceof FieldToolsApiError && err.code === "JOB_NOT_ASSIGNED"
     );
+    assert.equal(capturedAuthHeader, "Bearer jwt-test-token");
   } finally {
     globalThis.fetch = originalFetch;
+    if (originalWindow === undefined) {
+      delete (globalThis as { window?: unknown }).window;
+    } else {
+      (globalThis as { window?: unknown }).window = originalWindow;
+    }
     process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS = "true";
   }
 });

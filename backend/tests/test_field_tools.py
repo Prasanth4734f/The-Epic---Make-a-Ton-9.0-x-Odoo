@@ -665,3 +665,14 @@ def test_sqlalchemy_repository_end_to_end_with_shared_models():
         assert persisted_booking.status == BookingStatus.COMPLETED
     finally:
         db.close()
+
+
+def test_sprint1_router_config_defaults(monkeypatch):
+    monkeypatch.delenv("FIELD_TOOLS_ENABLE_FUEL_LOGS", raising=False)
+    monkeypatch.delenv("FIELD_TOOLS_ENABLE_FARMER_CONFIRMATION", raising=False)
+    monkeypatch.delenv("FIELD_TOOLS_ENABLE_EVIDENCE_REFS", raising=False)
+
+    cfg = get_field_tools_config()
+    assert cfg.enable_fuel_logs is True
+    assert cfg.enable_farmer_confirmation is True
+    assert cfg.enable_evidence_refs is False
