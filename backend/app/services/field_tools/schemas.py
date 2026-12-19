@@ -101,6 +101,19 @@ class MachineSummary(BaseModel):
     last_hour_meter: Optional[float] = None
 
 
+class MachineCatalogRecord(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    asset_code: str
+    name: str
+    category: str
+    service_type: str
+    status: str = "available"
+    is_active: bool = True
+    hour_meter_required: bool = False
+
+
 class HourMeterRecord(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

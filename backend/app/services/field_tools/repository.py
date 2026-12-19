@@ -13,6 +13,7 @@ from threading import RLock
 from typing import Iterator, Optional, Protocol
 from uuid import uuid4
 
+from .catalog import MACHINE_CATALOG_SPECS, TOOL_CATALOG_SPECS
 from .schemas import (
     EquipmentCondition,
     FarmerSummary,
@@ -21,6 +22,7 @@ from .schemas import (
     HourMeterRecord,
     JobRecord,
     JobStatus,
+    MachineCatalogRecord,
     MachineSummary,
     ToolRecord,
     ToolStatus,
@@ -50,6 +52,14 @@ class FieldToolsRepository(Protocol):
 
     def add_fuel_log_record(self, record: FuelLogRecord) -> FuelLogRecord: ...
 
+    def list_machines(
+        self,
+        category: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> list[MachineCatalogRecord]: ...
+
+    def get_machine(self, machine_id: str) -> Optional[MachineCatalogRecord]: ...
+
     def list_tools(
         self,
         status: Optional[ToolStatus] = None,
@@ -75,6 +85,7 @@ class InMemoryFieldToolsRepository:
     def __init__(self, seed_defaults: bool = True) -> None:
         self._lock = RLock()
         self._jobs: dict[str, JobRecord] = {}
+        self._machines: dict[str, MachineCatalogRecord] = {}
         self._tools: dict[str, ToolRecord] = {}
         self._transactions: dict[str, ToolTransactionRecord] = {}
         if seed_defaults:
@@ -130,6 +141,26 @@ class InMemoryFieldToolsRepository:
             stored = record.model_copy(deep=True)
             job.fuel_logs.append(stored)
             return stored.model_copy(deep=True)
+
+    def list_machines(
+        self,
+        category: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> list[MachineCatalogRecord]:
+        with self._lock:
+            results = []
+            for machine in self._machines.values():
+                if category is not None and machine.category.lower() != category.lower():
+                    continue
+                if status is not None and machine.status.lower() != status.lower():
+                    continue
+                results.append(machine.model_copy(deep=True))
+            return results
+
+    def get_machine(self, machine_id: str) -> Optional[MachineCatalogRecord]:
+        with self._lock:
+            machine = self._machines.get(machine_id)
+            return machine.model_copy(deep=True) if machine else None
 
     def list_tools(
         self,
@@ -237,46 +268,31 @@ class InMemoryFieldToolsRepository:
         for job in jobs:
             self._jobs[job.id] = job
 
-        tools = [
-            ToolRecord(
-                id="tool-01",
-                tool_code="ST-SPRAY-01",
-                name="Knapsack Sprayer 16L",
-                category="Sprayer",
-                status=ToolStatus.AVAILABLE,
-                current_condition=EquipmentCondition.GOOD,
-            ),
-            ToolRecord(
-                id="tool-02",
-                tool_code="ST-JACK-01",
-                name="Hydraulic Tractor Jack 10T",
-                category="Maintenance",
-                status=ToolStatus.AVAILABLE,
-                current_condition=EquipmentCondition.GOOD,
-            ),
-            ToolRecord(
-                id="tool-03",
-                tool_code="ST-GREASE-02",
-                name="Heavy Duty Grease Gun",
-                category="Maintenance",
-                status=ToolStatus.CHECKED_OUT,
-                current_condition=EquipmentCondition.FAIR,
-                checked_out_by_operator_id="op-2",
-                checked_out_at=now,
-                active_job_id="job-103",
-            ),
-            ToolRecord(
-                id="tool-04",
-                tool_code="ST-CHAIN-01",
-                name="Tow Chain Heavy 5m",
-                category="Recovery",
-                status=ToolStatus.MAINTENANCE,
-                current_condition=EquipmentCondition.DAMAGED,
-                notes="Hook inspection pending",
-            ),
-        ]
-        for tool in tools:
-            self._tools[tool.id] = tool
+        for spec in MACHINE_CATALOG_SPECS:
+            self._machines[spec.id] = MachineCatalogRecord(
+                id=spec.id,
+                asset_code=spec.asset_code,
+                name=spec.name,
+                category=spec.category,
+                service_type=spec.service_type.value,
+                status="available",
+                is_active=True,
+                hour_meter_required=spec.hour_meter_required,
+            )
+
+        for t_spec in TOOL_CATALOG_SPECS:
+            self._tools[t_spec.id] = ToolRecord(
+                id=t_spec.id,
+                tool_code=t_spec.asset_code,
+                name=t_spec.name,
+                category=t_spec.category,
+                status=ToolStatus(t_spec.status),
+                current_condition=EquipmentCondition(t_spec.current_condition),
+                checked_out_by_operator_id="op-2" if t_spec.status == "checked_out" else None,
+                checked_out_at=now if t_spec.status == "checked_out" else None,
+                active_job_id="job-103" if t_spec.status == "checked_out" else None,
+                notes=t_spec.notes,
+            )
 
         self._transactions["tx-seed-01"] = ToolTransactionRecord(
             id="tx-seed-01",

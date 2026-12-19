@@ -252,6 +252,31 @@ def record_fuel_log(
     )
 
 
+@router.get("/machines")
+def list_machines(
+    category: Optional[str] = Query(default=None),
+    status: Optional[str] = Query(default=None),
+    actor: ActorContext = Depends(get_current_actor),
+    repo: FieldToolsRepository = Depends(get_repository),
+) -> JSONResponse:
+    return _execute(
+        lambda: ToolTrackingService(repo).list_machines(actor, category=category, status=status),
+        success_message="Machines retrieved",
+    )
+
+
+@router.get("/machines/{machine_id}")
+def get_machine(
+    machine_id: str,
+    actor: ActorContext = Depends(get_current_actor),
+    repo: FieldToolsRepository = Depends(get_repository),
+) -> JSONResponse:
+    return _execute(
+        lambda: ToolTrackingService(repo).get_machine(machine_id, actor),
+        success_message="Machine retrieved",
+    )
+
+
 @router.get("/tools")
 def list_tools(
     status: Optional[ToolStatus] = Query(default=None),
@@ -262,6 +287,18 @@ def list_tools(
     return _execute(
         lambda: ToolTrackingService(repo).list_tools(actor, status=status, category=category),
         success_message="Tools retrieved",
+    )
+
+
+@router.get("/tools/{tool_id}")
+def get_tool(
+    tool_id: str,
+    actor: ActorContext = Depends(get_current_actor),
+    repo: FieldToolsRepository = Depends(get_repository),
+) -> JSONResponse:
+    return _execute(
+        lambda: ToolTrackingService(repo).get_tool(tool_id, actor),
+        success_message="Tool retrieved",
     )
 
 

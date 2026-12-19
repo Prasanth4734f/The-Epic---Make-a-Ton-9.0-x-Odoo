@@ -397,7 +397,7 @@ def test_query_filters_completion_timestamp_and_evidence_gating(test_context):
     # Filter tools by status & category
     avail_sprayers = client.get("/api/v1/tools?status=available&category=Sprayer")
     assert avail_sprayers.status_code == 200
-    assert [t["id"] for t in avail_sprayers.json()["data"]] == ["tool-01"]
+    assert [t["id"] for t in avail_sprayers.json()["data"]] == ["tool-01", "tool-05"]
 
     # Start job-102 at 08:00 UTC
     assert (
@@ -676,3 +676,93 @@ def test_sprint1_router_config_defaults(monkeypatch):
     assert cfg.enable_fuel_logs is True
     assert cfg.enable_farmer_confirmation is True
     assert cfg.enable_evidence_refs is False
+
+
+def test_sprint1_task1_machine_and_tool_catalog_endpoints(test_context):
+    client, _repo, actor_holder, _config = test_context
+    actor_holder.actor = FARMER  # Farmer Intake / Farmer can read equipment catalog
+
+    machines_res = client.get("/api/v1/machines")
+    assert machines_res.status_code == 200
+    machines_body = machines_res.json()
+    assert machines_body["success"] is True
+    machines = machines_body["data"]
+    assert len(machines) == 17
+
+    by_category: dict[str, int] = {}
+    asset_codes: list[str] = []
+    for m in machines:
+        by_category[m["category"]] = by_category.get(m["category"], 0) + 1
+        asset_codes.append(m["asset_code"])
+
+    assert by_category == {
+        "tractor": 8,
+        "seed_drill": 5,
+        "combine_harvester": 2,
+        "straw_reaper": 2,
+    }
+    assert len(set(asset_codes)) == 17
+
+    tractors_res = client.get("/api/v1/machines?category=tractor&status=available")
+    assert tractors_res.status_code == 200
+    assert len(tractors_res.json()["data"]) == 8
+
+    detail_res = client.get("/api/v1/machines/mach-tr-01")
+    assert detail_res.status_code == 200
+    assert detail_res.json()["data"]["asset_code"] == "TR-01"
+
+    missing_machine = client.get("/api/v1/machines/mach-missing")
+    assert missing_machine.status_code == 404
+    assert missing_machine.json()["success"] is False
+    assert missing_machine.json()["error"]["code"] == "MACHINE_NOT_FOUND"
+
+    tools_res = client.get("/api/v1/tools?category=water_pump")
+    assert tools_res.status_code == 200
+    assert [t["tool_code"] for t in tools_res.json()["data"]] == ["ST-PUMP-01"]
+
+    tool_detail = client.get("/api/v1/tools/tool-01")
+    assert tool_detail.status_code == 200
+    assert tool_detail.json()["data"]["tool_code"] == "ST-SPRAY-01"
+
+    missing_tool = client.get("/api/v1/tools/tool-missing")
+    assert missing_tool.status_code == 404
+    assert missing_tool.json()["error"]["code"] == "TOOL_NOT_FOUND"
+
+
+def test_sprint1_task1_sqlalchemy_catalog_seed_idempotency():
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app.db import Base
+    from app.models import Machine
+    from app.services.field_tools.catalog import seed_catalog_sqlalchemy
+    from app.services.field_tools.orm_models import ToolORM
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    db = SessionLocal()
+
+    try:
+        machines_1, tools_1 = seed_catalog_sqlalchemy(db)
+        first_machine_ids = [m.id for m in machines_1]
+        first_tool_ids = [t.id for t in tools_1]
+
+        # Run seed a second time — must be idempotent
+        machines_2, tools_2 = seed_catalog_sqlalchemy(db)
+        assert [m.id for m in machines_2] == first_machine_ids
+        assert [t.id for t in tools_2] == first_tool_ids
+
+        all_machines = db.scalars(select(Machine)).all()
+        all_tools = db.scalars(select(ToolORM)).all()
+        assert len(all_machines) == 17
+        assert len({m.code for m in all_machines}) == 17
+        assert len(all_tools) == 6
+        assert len({t.tool_code for t in all_tools}) == 6
+    finally:
+        db.close()

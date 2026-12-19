@@ -9,6 +9,7 @@ from .repository import FieldToolsRepository
 from .schemas import (
     ActorContext,
     EquipmentCondition,
+    MachineCatalogRecord,
     ToolActionResponse,
     ToolCheckoutRequest,
     ToolRecord,
@@ -31,6 +32,25 @@ class ToolTrackingService:
     def __init__(self, repo: FieldToolsRepository) -> None:
         self._repo = repo
 
+    def list_machines(
+        self,
+        actor: ActorContext,
+        *,
+        category: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> list[MachineCatalogRecord]:
+        if actor.role not in TOOL_VIEW_ROLES:
+            raise ForbiddenError("Role is not permitted to view machines")
+        return self._repo.list_machines(category=category, status=status)
+
+    def get_machine(self, machine_id: str, actor: ActorContext) -> MachineCatalogRecord:
+        if actor.role not in TOOL_VIEW_ROLES:
+            raise ForbiddenError("Role is not permitted to view machines")
+        machine = self._repo.get_machine(machine_id)
+        if machine is None:
+            raise NotFoundError(f"Machine '{machine_id}' not found", code="MACHINE_NOT_FOUND")
+        return machine
+
     def list_tools(
         self,
         actor: ActorContext,
@@ -41,6 +61,14 @@ class ToolTrackingService:
         if actor.role not in TOOL_VIEW_ROLES:
             raise ForbiddenError("Role is not permitted to view tools")
         return self._repo.list_tools(status=status, category=category)
+
+    def get_tool(self, tool_id: str, actor: ActorContext) -> ToolRecord:
+        if actor.role not in TOOL_VIEW_ROLES:
+            raise ForbiddenError("Role is not permitted to view tools")
+        tool = self._repo.get_tool(tool_id)
+        if tool is None:
+            raise NotFoundError(f"Tool '{tool_id}' not found", code="TOOL_NOT_FOUND")
+        return tool
 
     def checkout_tool(
         self,

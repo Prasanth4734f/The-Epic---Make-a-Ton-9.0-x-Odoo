@@ -46,6 +46,7 @@ from .schemas import (
     HourMeterRecord,
     JobRecord,
     JobStatus,
+    MachineCatalogRecord,
     MachineSummary,
     ToolRecord,
     ToolStatus,
@@ -258,6 +259,30 @@ class SQLAlchemyFieldToolsRepository:
             self._db.flush()
 
         return record.model_copy(update={"id": str(orm.id)})
+
+    def list_machines(
+        self,
+        category: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> list[MachineCatalogRecord]:
+        stmt = select(Machine).order_by(Machine.id.asc())
+        rows = self._db.scalars(stmt).all()
+        results: list[MachineCatalogRecord] = []
+        for m in rows:
+            rec = self._to_machine_catalog_record(m)
+            if category is not None and rec.category.lower() != category.lower():
+                continue
+            if status is not None and rec.status.lower() != status.lower():
+                continue
+            results.append(rec)
+        return results
+
+    def get_machine(self, machine_id: str) -> Optional[MachineCatalogRecord]:
+        machine_int = _parse_int_id(machine_id)
+        if machine_int is None:
+            return None
+        m = self._db.scalar(select(Machine).where(Machine.id == machine_int))
+        return self._to_machine_catalog_record(m) if m else None
 
     def list_tools(
         self,
@@ -479,6 +504,26 @@ class SQLAlchemyFieldToolsRepository:
                 )
                 for fl in fuel_rows
             ],
+        )
+
+    @staticmethod
+    def _to_machine_catalog_record(m: Machine) -> MachineCatalogRecord:
+        category_map = {
+            ServiceType.TRACTOR_ROTAVATOR: "tractor",
+            ServiceType.SEED_DRILL: "seed_drill",
+            ServiceType.COMBINE_HARVESTER: "combine_harvester",
+            ServiceType.STRAW_REAPER: "straw_reaper",
+            ServiceType.SMALL_TOOLS: "small_tools",
+        }
+        return MachineCatalogRecord(
+            id=str(m.id),
+            asset_code=m.code,
+            name=m.name,
+            category=category_map.get(m.service_type, m.service_type.value.lower()),
+            service_type=m.service_type.value,
+            status="available" if m.is_active else "inactive",
+            is_active=m.is_active,
+            hour_meter_required=(m.service_type == ServiceType.TRACTOR_ROTAVATOR),
         )
 
     @staticmethod
