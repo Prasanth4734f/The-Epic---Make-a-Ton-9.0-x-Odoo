@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
 from .exceptions import ConflictError, DomainValidationError, FeatureDisabledError, ForbiddenError
@@ -9,6 +10,8 @@ from .hour_meter import HourMeterService
 from .repository import FieldToolsRepository
 from .schemas import (
     ActorContext,
+    FieldJobCompleteRequest,
+    FieldJobCompleteResponse,
     FieldToolsConfig,
     HourMeterReadingType,
     JobCompleteRequest,
@@ -228,3 +231,146 @@ class JobExecutionService:
                 job.notes = payload.notes
 
             return self._repo.save_job(job)
+
+    def complete_field_job(
+        self,
+        job_id: str,
+        payload: FieldJobCompleteRequest,
+        actor: ActorContext,
+    ) -> FieldJobCompleteResponse:
+        """Sprint 2 Task 1 completion with Decimal precision & STUCK_IN_SOIL exclusion."""
+        with self._repo.atomic():
+            job = get_authorized_job(self._repo, job_id, actor)
+
+            if job.status == JobStatus.COMPLETED:
+                raise ConflictError("Job has already been completed", code="JOB_ALREADY_COMPLETED")
+            if job.status == JobStatus.CANCELLED:
+                raise ConflictError("Cancelled job cannot be completed", code="JOB_CANCELLED")
+            if job.status != JobStatus.IN_PROGRESS:
+                raise ConflictError("Job must be in progress before completion", code="JOB_NOT_STARTED")
+
+            if not payload.completed_area_acres.is_finite() or payload.completed_area_acres <= Decimal("0"):
+                raise DomainValidationError("completed_area_acres must be greater than zero")
+            area_dec = payload.completed_area_acres.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+            completed_at = normalize_utc(payload.completed_at)
+            if job.started_at is not None and completed_at < normalize_utc(job.started_at):
+                raise DomainValidationError("completed_at cannot be earlier than started_at")
+
+            # Resolve start and end hour-meter readings in Decimal
+            start_dec: Optional[Decimal] = None
+            if payload.start_hour_meter is not None:
+                if not payload.start_hour_meter.is_finite() or payload.start_hour_meter < Decimal("0"):
+                    raise DomainValidationError("start_hour_meter must be non-negative")
+                start_dec = payload.start_hour_meter.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            elif job.start_hour_meter is not None:
+                start_dec = Decimal(str(job.start_hour_meter)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+            end_dec: Optional[Decimal] = None
+            if payload.end_hour_meter is not None:
+                if not payload.end_hour_meter.is_finite() or payload.end_hour_meter < Decimal("0"):
+                    raise DomainValidationError("end_hour_meter must be non-negative")
+                end_dec = payload.end_hour_meter.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            elif job.end_hour_meter is not None:
+                end_dec = Decimal(str(job.end_hour_meter)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+            if job.machine.hour_meter_required and (start_dec is None or end_dec is None):
+                raise DomainValidationError(
+                    "start_hour_meter and end_hour_meter are required for this machine",
+                    code="HOUR_METER_REQUIRED",
+                )
+
+            if start_dec is not None and end_dec is not None and end_dec < start_dec:
+                raise DomainValidationError(
+                    "end_hour_meter cannot be less than start_hour_meter",
+                    code="INVALID_HOUR_METER",
+                )
+
+            # Compute raw hours from hour-meter delta or elapsed timestamps
+            if start_dec is not None and end_dec is not None:
+                raw_hours = (end_dec - start_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            elif job.started_at is not None:
+                elapsed_seconds = Decimal(
+                    str((completed_at - normalize_utc(job.started_at)).total_seconds())
+                )
+                raw_hours = (elapsed_seconds / Decimal("3600")).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+            else:
+                raw_hours = Decimal("0.00")
+
+            pause_minutes = payload.pause_minutes
+            pause_reason = payload.pause_reason.strip().upper() if payload.pause_reason else None
+            pause_hours = Decimal(pause_minutes) / Decimal("60")
+            if pause_minutes > 0 and pause_hours > raw_hours:
+                raise DomainValidationError(
+                    "pause_minutes cannot exceed raw job duration",
+                    code="INVALID_PAUSE_DURATION",
+                )
+
+            stuck_in_soil_minutes = pause_minutes if pause_reason == "STUCK_IN_SOIL" else 0
+            excluded_hours = Decimal(stuck_in_soil_minutes) / Decimal("60")
+            billable_hours = max(
+                Decimal("0.00"),
+                (raw_hours - excluded_hours).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
+            )
+
+            # Persist readings & completion state
+            if payload.start_hour_meter is not None and job.start_hour_meter is None:
+                start_rec = self._hour_meter.build_record(
+                    job=job,
+                    actor=actor,
+                    reading_type=HourMeterReadingType.START,
+                    reading_value=float(start_dec),
+                    recorded_at=normalize_utc(job.started_at) if job.started_at else completed_at,
+                )
+                self._repo.add_hour_meter_record(start_rec)
+                job.hour_meter_records.append(start_rec)
+                job.start_hour_meter = float(start_dec)
+
+            if payload.end_hour_meter is not None:
+                end_rec = self._hour_meter.build_record(
+                    job=job,
+                    actor=actor,
+                    reading_type=HourMeterReadingType.END,
+                    reading_value=float(end_dec),
+                    recorded_at=completed_at,
+                    notes=payload.notes,
+                )
+                self._repo.add_hour_meter_record(end_rec)
+                job.hour_meter_records.append(end_rec)
+                job.end_hour_meter = float(end_dec)
+
+            job.status = JobStatus.COMPLETED
+            job.completed_at = completed_at
+            job.completed_area = float(area_dec)
+            job.area_unit = "acre"
+            job.elapsed_hours = float(billable_hours)
+            if payload.farmer_confirmed is not None:
+                job.farmer_confirmed = payload.farmer_confirmed
+            if payload.evidence_ref:
+                job.evidence_refs = [payload.evidence_ref.strip()]
+            if payload.notes:
+                job.notes = payload.notes
+
+            self._repo.save_job(job)
+            handoff_status = "COMPLETED" if payload.farmer_confirmed else "PENDING_SIGN_OFF"
+
+            return FieldJobCompleteResponse(
+                job_id=job.id,
+                booking_id=job.booking_id,
+                assignment_id=job.assignment_id,
+                status=handoff_status,
+                completed_at=completed_at,
+                completed_area_acres=area_dec,
+                start_hour_meter=start_dec,
+                end_hour_meter=end_dec,
+                raw_hours=raw_hours,
+                pause_reason=pause_reason,
+                pause_minutes=pause_minutes,
+                stuck_in_soil_minutes=stuck_in_soil_minutes,
+                billable_hours=billable_hours,
+                evidence_ref=payload.evidence_ref.strip() if payload.evidence_ref else None,
+                farmer_confirmed=bool(payload.farmer_confirmed),
+                notes=payload.notes,
+            )

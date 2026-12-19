@@ -137,3 +137,33 @@ test("Sprint 1 Task 2: booking job-log placeholder returns pending or active job
   assert.equal(active.job_id, "job-102");
   assert.equal(active.status, "in_progress");
 });
+
+test("Sprint 2 Task 1: completeFieldJob excludes STUCK_IN_SOIL pause and blocks duplicates", async () => {
+  process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS = "true";
+
+  // job-102 is seeded as in_progress in mockData
+  const res = await fieldToolsService.completeFieldJob("job-102", {
+    completed_area_acres: 3.0,
+    start_hour_meter: 100.0,
+    end_hour_meter: 103.5,
+    pause_reason: "STUCK_IN_SOIL",
+    pause_minutes: 30,
+    evidence_ref: "photo-102.jpg",
+    farmer_confirmed: false,
+  });
+
+  assert.equal(res.raw_hours, "3.50");
+  assert.equal(res.stuck_in_soil_minutes, 30);
+  assert.equal(res.billable_hours, "3.00");
+  assert.equal(res.status, "PENDING_SIGN_OFF");
+
+  await assert.rejects(
+    () =>
+      fieldToolsService.completeFieldJob("job-102", {
+        completed_area_acres: 3.0,
+        start_hour_meter: 100.0,
+        end_hour_meter: 103.5,
+      }),
+    (err: unknown) => err instanceof FieldToolsApiError && err.code === "JOB_ALREADY_COMPLETED"
+  );
+});

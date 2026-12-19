@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from decimal import Decimal
 from functools import lru_cache
 from typing import Callable, Generator, Optional, TypeVar
 
@@ -30,6 +31,7 @@ from app.services.field_tools.repository import FieldToolsRepository, InMemoryFi
 from app.services.field_tools.sqlalchemy_repository import SQLAlchemyFieldToolsRepository
 from app.services.field_tools.schemas import (
     ActorContext,
+    FieldJobCompleteRequest,
     FieldToolsConfig,
     FuelLogCreateRequest,
     HourMeterCreateRequest,
@@ -140,7 +142,10 @@ def _execute(fn: Callable[[], T], *, success_message: str, status_code: int = 20
         result = fn()
         return JSONResponse(
             status_code=status_code,
-            content=make_success(jsonable_encoder(result), message=success_message),
+            content=make_success(
+                jsonable_encoder(result, custom_encoder={Decimal: str}),
+                message=success_message,
+            ),
         )
     except FieldToolsError as exc:
         return JSONResponse(
@@ -233,6 +238,20 @@ def complete_job(
     return _execute(
         lambda: _job_service(repo, config).complete_job(job_id, payload, actor),
         success_message="Job completed",
+    )
+
+
+@router.post("/field/jobs/{job_id}/complete")
+def complete_field_job(
+    job_id: str,
+    payload: FieldJobCompleteRequest,
+    actor: ActorContext = Depends(get_current_actor),
+    repo: FieldToolsRepository = Depends(get_repository),
+    config: FieldToolsConfig = Depends(get_field_tools_config),
+) -> JSONResponse:
+    return _execute(
+        lambda: _job_service(repo, config).complete_field_job(job_id, payload, actor),
+        success_message="Field job completed",
     )
 
 

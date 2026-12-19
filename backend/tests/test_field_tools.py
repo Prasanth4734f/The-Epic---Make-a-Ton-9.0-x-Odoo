@@ -793,3 +793,131 @@ def test_sprint1_task2_job_log_placeholder_for_booking(test_context):
     assert assigned_body["success"] is True
     assert assigned_body["data"]["job_id"] == "job-101"
     assert assigned_body["data"]["status"] == "assigned"
+
+
+def test_sprint2_task1_field_complete_with_stuck_in_soil_pause(test_context):
+    client, _repo, _actor, _config = test_context
+
+    # Start job-101 at 1242.50
+    assert (
+        client.post(
+            "/api/v1/jobs/job-101/start",
+            json={"started_at": "2026-12-19T08:00:00Z", "start_hour_meter": 1242.5},
+        ).status_code
+        == 200
+    )
+
+    # Complete with 3.50 raw hours and 30 mins STUCK_IN_SOIL pause -> 3.00 billable_hours
+    res = client.post(
+        "/api/v1/field/jobs/job-101/complete",
+        json={
+            "completed_at": "2026-12-19T11:30:00Z",
+            "completed_area_acres": "4.50",
+            "start_hour_meter": "1242.50",
+            "end_hour_meter": "1246.00",
+            "pause_reason": "STUCK_IN_SOIL",
+            "pause_minutes": 30,
+            "evidence_ref": "photo-soil-01.jpg",
+            "farmer_confirmed": False,
+            "notes": "Tractor stuck near canal bund for 30m",
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()["data"]
+    assert data["raw_hours"] == "3.50"
+    assert data["stuck_in_soil_minutes"] == 30
+    assert data["billable_hours"] == "3.00"
+    assert data["completed_area_acres"] == "4.50"
+    assert data["status"] == "PENDING_SIGN_OFF"
+    assert data["evidence_ref"] == "photo-soil-01.jpg"
+
+    # Duplicate completion -> 409 CONFLICT
+    dup_res = client.post(
+        "/api/v1/field/jobs/job-101/complete",
+        json={
+            "completed_area_acres": "4.50",
+            "start_hour_meter": "1242.50",
+            "end_hour_meter": "1246.00",
+        },
+    )
+    assert dup_res.status_code == 409
+    assert dup_res.json()["error"]["code"] == "JOB_ALREADY_COMPLETED"
+
+
+def test_sprint2_task1_field_complete_zero_pause_and_validation_errors(test_context):
+    client, _repo, actor_holder, _config = test_context
+
+    # Unauthenticated -> 401
+    actor_holder.actor = None
+    assert (
+        client.post(
+            "/api/v1/field/jobs/job-101/complete",
+            json={"completed_area_acres": "3.00"},
+        ).status_code
+        == 401
+    )
+
+    # Unassigned operator (op-2 on op-1's job-101) -> 403
+    actor_holder.actor = OP_2
+    assert (
+        client.post(
+            "/api/v1/field/jobs/job-101/complete",
+            json={"completed_area_acres": "3.00", "start_hour_meter": "1242.5", "end_hour_meter": "1244.0"},
+        ).status_code
+        == 403
+    )
+
+    # Start job-101 as OP_1
+    actor_holder.actor = OP_1
+    assert (
+        client.post(
+            "/api/v1/jobs/job-101/start",
+            json={"started_at": "2026-12-19T08:00:00Z", "start_hour_meter": 1242.5},
+        ).status_code
+        == 200
+    )
+
+    # Invalid hour meter (end < start) -> 422
+    bad_meter = client.post(
+        "/api/v1/field/jobs/job-101/complete",
+        json={
+            "completed_area_acres": "4.00",
+            "start_hour_meter": "1242.50",
+            "end_hour_meter": "1241.00",
+        },
+    )
+    assert bad_meter.status_code == 422
+    assert bad_meter.json()["error"]["code"] == "INVALID_HOUR_METER"
+
+    # Pause exceeding raw duration (240 mins > 2.00 hrs) -> 422
+    bad_pause = client.post(
+        "/api/v1/field/jobs/job-101/complete",
+        json={
+            "completed_area_acres": "4.00",
+            "start_hour_meter": "1242.50",
+            "end_hour_meter": "1244.50",
+            "pause_reason": "STUCK_IN_SOIL",
+            "pause_minutes": 240,
+        },
+    )
+    assert bad_pause.status_code == 422
+    assert bad_pause.json()["error"]["code"] == "INVALID_PAUSE_DURATION"
+
+    # Happy path with zero pause time
+    ok_res = client.post(
+        "/api/v1/field/jobs/job-101/complete",
+        json={
+            "completed_at": "2026-12-19T10:00:00Z",
+            "completed_area_acres": "4.00",
+            "start_hour_meter": "1242.50",
+            "end_hour_meter": "1244.50",
+            "pause_minutes": 0,
+            "farmer_confirmed": True,
+        },
+    )
+    assert ok_res.status_code == 200
+    data = ok_res.json()["data"]
+    assert data["raw_hours"] == "2.00"
+    assert data["stuck_in_soil_minutes"] == 0
+    assert data["billable_hours"] == "2.00"
+    assert data["status"] == "COMPLETED"

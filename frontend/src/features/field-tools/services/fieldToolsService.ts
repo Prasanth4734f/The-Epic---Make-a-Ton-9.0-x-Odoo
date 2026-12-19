@@ -6,6 +6,8 @@ import {
 import type {
   ApiEnvelope,
   AssignedJob,
+  FieldJobCompleteRequest,
+  FieldJobCompleteResponse,
   FieldToolsFeatureFlags,
   FuelLogCreateRequest,
   FuelLogRecord,
@@ -25,6 +27,12 @@ const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ??
   "http://localhost:8000/api/v1";
 
+let runtimeMockOverride: boolean | null = null;
+
+export function setMockModeOverride(enabled: boolean | null): void {
+  runtimeMockOverride = enabled;
+}
+
 export function getFieldToolsFeatureFlags(): FieldToolsFeatureFlags {
   return {
     fuelLogsEnabled: process.env.NEXT_PUBLIC_ENABLE_FUEL_LOGS !== "false",
@@ -32,7 +40,10 @@ export function getFieldToolsFeatureFlags(): FieldToolsFeatureFlags {
       process.env.NEXT_PUBLIC_ENABLE_FARMER_CONFIRMATION !== "false",
     evidenceRefsEnabled: process.env.NEXT_PUBLIC_ENABLE_EVIDENCE_REFS === "true",
     // Default to isolated mock mode when Dispatch/Auth backend is not wired yet
-    useMockData: process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS !== "false",
+    useMockData:
+      runtimeMockOverride !== null
+        ? runtimeMockOverride
+        : process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS !== "false",
   };
 }
 
@@ -227,6 +238,132 @@ class MockFieldToolsStore {
     return structuredClone(job);
   }
 
+  completeFieldJob(
+    jobId: string,
+    payload: FieldJobCompleteRequest
+  ): FieldJobCompleteResponse {
+    const job = this.jobs.find((item) => item.id === jobId);
+    if (!job) {
+      throw new FieldToolsApiError("JOB_NOT_FOUND", `Job '${jobId}' not found`);
+    }
+    if (job.status === "completed") {
+      throw new FieldToolsApiError("JOB_ALREADY_COMPLETED", "Job has already been completed");
+    }
+    if (job.status !== "in_progress") {
+      throw new FieldToolsApiError("JOB_NOT_STARTED", "Job must be in progress before completion");
+    }
+    if (!Number.isFinite(payload.completed_area_acres) || payload.completed_area_acres <= 0) {
+      throw new FieldToolsApiError(
+        "VALIDATION_ERROR",
+        "completed_area_acres must be greater than zero"
+      );
+    }
+
+    const startMeter =
+      payload.start_hour_meter !== undefined ? payload.start_hour_meter : job.start_hour_meter;
+    const endMeter =
+      payload.end_hour_meter !== undefined ? payload.end_hour_meter : job.end_hour_meter;
+
+    if (
+      job.machine.hour_meter_required &&
+      (startMeter === undefined || startMeter === null || endMeter === undefined || endMeter === null)
+    ) {
+      throw new FieldToolsApiError(
+        "HOUR_METER_REQUIRED",
+        "start_hour_meter and end_hour_meter are required for this machine"
+      );
+    }
+    if (
+      startMeter !== undefined &&
+      startMeter !== null &&
+      endMeter !== undefined &&
+      endMeter !== null &&
+      endMeter < startMeter
+    ) {
+      throw new FieldToolsApiError(
+        "INVALID_HOUR_METER",
+        "end_hour_meter cannot be less than start_hour_meter"
+      );
+    }
+
+    const completedAt = payload.completed_at ?? new Date().toISOString();
+    // Compute in integer cents/hundredths of an hour to avoid float drift
+    let rawHundredths = 0;
+    if (
+      startMeter !== undefined &&
+      startMeter !== null &&
+      endMeter !== undefined &&
+      endMeter !== null
+    ) {
+      rawHundredths = Math.round((endMeter - startMeter) * 100);
+    } else if (job.started_at) {
+      const secs = Math.max(
+        0,
+        (new Date(completedAt).getTime() - new Date(job.started_at).getTime()) / 1000
+      );
+      rawHundredths = Math.round((secs / 3600) * 100);
+    }
+
+    const pauseMinutes = payload.pause_minutes ?? 0;
+    if (pauseMinutes < 0) {
+      throw new FieldToolsApiError("VALIDATION_ERROR", "pause_minutes cannot be negative");
+    }
+    const pauseHundredths = Math.round((pauseMinutes / 60) * 100);
+    if (pauseMinutes > 0 && pauseHundredths > rawHundredths) {
+      throw new FieldToolsApiError(
+        "INVALID_PAUSE_DURATION",
+        "pause_minutes cannot exceed raw job duration"
+      );
+    }
+
+    const pauseReason = payload.pause_reason ? payload.pause_reason.trim().toUpperCase() : null;
+    const stuckMinutes = pauseReason === "STUCK_IN_SOIL" ? pauseMinutes : 0;
+    const excludedHundredths = Math.round((stuckMinutes / 60) * 100);
+    const billableHundredths = Math.max(0, rawHundredths - excludedHundredths);
+
+    job.status = "completed";
+    job.completed_at = completedAt;
+    job.completed_area = Number(payload.completed_area_acres.toFixed(2));
+    job.area_unit = "acre";
+    if (startMeter !== undefined && startMeter !== null) {
+      job.start_hour_meter = Number(startMeter.toFixed(2));
+    }
+    if (endMeter !== undefined && endMeter !== null) {
+      job.end_hour_meter = Number(endMeter.toFixed(2));
+    }
+    job.elapsed_hours = Number((billableHundredths / 100).toFixed(2));
+    if (payload.farmer_confirmed !== undefined) {
+      job.farmer_confirmed = payload.farmer_confirmed;
+    }
+    if (payload.evidence_ref) {
+      job.evidence_refs = [payload.evidence_ref.trim()];
+    }
+    if (payload.notes) {
+      job.notes = payload.notes;
+    }
+
+    return {
+      job_id: job.id,
+      booking_id: job.booking_id,
+      assignment_id: job.assignment_id,
+      status: payload.farmer_confirmed ? "COMPLETED" : "PENDING_SIGN_OFF",
+      completed_at: completedAt,
+      completed_area_acres: payload.completed_area_acres.toFixed(2),
+      start_hour_meter:
+        startMeter !== undefined && startMeter !== null ? startMeter.toFixed(2) : null,
+      end_hour_meter:
+        endMeter !== undefined && endMeter !== null ? endMeter.toFixed(2) : null,
+      raw_hours: (rawHundredths / 100).toFixed(2),
+      pause_reason: pauseReason,
+      pause_minutes: pauseMinutes,
+      stuck_in_soil_minutes: stuckMinutes,
+      billable_hours: (billableHundredths / 100).toFixed(2),
+      evidence_ref: payload.evidence_ref?.trim() || null,
+      farmer_confirmed: Boolean(payload.farmer_confirmed),
+      notes: payload.notes ?? null,
+    };
+  }
+
   recordHourMeter(jobId: string, payload: HourMeterCreateRequest): HourMeterRecord {
     const job = this.jobs.find((item) => item.id === jobId);
     if (!job) {
@@ -394,6 +531,19 @@ export const fieldToolsService = {
       return mockStore.completeJob(jobId, payload);
     }
     return requestJson<AssignedJob>(`/jobs/${jobId}/complete`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async completeFieldJob(
+    jobId: string,
+    payload: FieldJobCompleteRequest
+  ): Promise<FieldJobCompleteResponse> {
+    if (getFieldToolsFeatureFlags().useMockData) {
+      return mockStore.completeFieldJob(jobId, payload);
+    }
+    return requestJson<FieldJobCompleteResponse>(`/field/jobs/${jobId}/complete`, {
       method: "POST",
       body: JSON.stringify(payload),
     });

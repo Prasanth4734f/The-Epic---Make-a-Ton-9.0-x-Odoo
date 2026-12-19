@@ -191,3 +191,34 @@ export interface JobLogPlaceholder {
   area_unit?: string | null;
   farmer_confirmed?: boolean | null;
 }
+
+export interface FieldJobCompleteRequest {
+  completed_area_acres: number;
+  start_hour_meter?: number;
+  end_hour_meter?: number;
+  pause_reason?: string;
+  pause_minutes?: number;
+  evidence_ref?: string;
+  farmer_confirmed?: boolean;
+  notes?: string;
+  completed_at?: string;
+}
+
+export interface FieldJobCompleteResponse {
+  job_id: string;
+  booking_id: string;
+  assignment_id: string;
+  status: string;
+  completed_at: string;
+  completed_area_acres: string;
+  start_hour_meter?: string | null;
+  end_hour_meter?: string | null;
+  raw_hours: string;
+  pause_reason?: string | null;
+  pause_minutes: number;
+  stuck_in_soil_minutes: number;
+  billable_hours: string;
+  evidence_ref?: string | null;
+  farmer_confirmed: boolean;
+  notes?: string | null;
+}

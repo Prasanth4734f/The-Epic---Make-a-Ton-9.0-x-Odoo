@@ -7,6 +7,7 @@ These schemas are scoped to C3 until shared models/schemas are finalized in
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 from enum import Enum
 from typing import Any, Generic, Optional, TypeVar
 
@@ -183,6 +184,41 @@ class JobLogPlaceholder(BaseModel):
     completed_area: Optional[float] = None
     area_unit: Optional[str] = None
     farmer_confirmed: Optional[bool] = None
+
+
+class FieldJobCompleteRequest(BaseModel):
+    """Sprint 2 Task 1 mobile job completion payload."""
+
+    completed_area_acres: Decimal = Field(gt=Decimal("0"))
+    start_hour_meter: Optional[Decimal] = Field(default=None, ge=Decimal("0"))
+    end_hour_meter: Optional[Decimal] = Field(default=None, ge=Decimal("0"))
+    pause_reason: Optional[str] = Field(default=None, max_length=64)
+    pause_minutes: int = Field(default=0, ge=0)
+    evidence_ref: Optional[str] = Field(default=None, max_length=255)
+    farmer_confirmed: Optional[bool] = None
+    notes: Optional[str] = Field(default=None, max_length=500)
+    completed_at: Optional[datetime] = None
+
+
+class FieldJobCompleteResponse(BaseModel):
+    """Sprint 2 Task 1 completion handoff for C1 sign-off and C4 draft billing."""
+
+    job_id: str
+    booking_id: str
+    assignment_id: str
+    status: str
+    completed_at: datetime
+    completed_area_acres: Decimal
+    start_hour_meter: Optional[Decimal] = None
+    end_hour_meter: Optional[Decimal] = None
+    raw_hours: Decimal
+    pause_reason: Optional[str] = None
+    pause_minutes: int = 0
+    stuck_in_soil_minutes: int = 0
+    billable_hours: Decimal
+    evidence_ref: Optional[str] = None
+    farmer_confirmed: bool = False
+    notes: Optional[str] = None
 
 
 class JobStartRequest(BaseModel):
