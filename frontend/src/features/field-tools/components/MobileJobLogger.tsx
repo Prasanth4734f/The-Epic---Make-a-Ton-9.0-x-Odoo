@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import {
   FieldToolsApiError,
   fieldToolsService,
@@ -21,6 +21,7 @@ export function MobileJobLogger({ jobs, loading, onRefresh }: MobileJobLoggerPro
   const [stuckInSoil, setStuckInSoil] = useState<boolean>(false);
   const [pauseMinutes, setPauseMinutes] = useState<number>(0);
   const [evidenceRef, setEvidenceRef] = useState<string>("");
+  const [photoStatus, setPhotoStatus] = useState<string | null>(null);
   const [farmerConfirmed, setFarmerConfirmed] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -93,6 +94,42 @@ export function MobileJobLogger({ jobs, loading, onRefresh }: MobileJobLoggerPro
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handlePhotoUpload = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setPhotoStatus("Compressing photo...");
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 800;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const compressed = canvas.toDataURL("image/jpeg", 0.65);
+          const kb = Math.round((compressed.length * 3) / 4 / 1024);
+          setEvidenceRef(`${file.name} (compressed ${canvas.width}x${canvas.height}, ~${kb}KB)`);
+          setPhotoStatus(`Compressed: ${file.name} (~${kb}KB)`);
+        } else {
+          setEvidenceRef(file.name);
+          setPhotoStatus(`Attached: ${file.name}`);
+        }
+      };
+      img.onerror = () => {
+        setEvidenceRef(file.name);
+        setPhotoStatus(`Attached: ${file.name}`);
+      };
+      if (typeof reader.result === "string") {
+        img.src = reader.result;
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleCompleteSubmit = async (event: FormEvent) => {
@@ -415,14 +452,23 @@ export function MobileJobLogger({ jobs, loading, onRefresh }: MobileJobLoggerPro
 
           <div>
             <label className="block text-xs font-semibold text-slate-700">
-              Photo Proof Reference (Optional)
+              Completion Photo (Compressed) / Evidence Reference (Optional)
             </label>
+            <input
+              type="file"
+              accept="image/*"
+              onChange={handlePhotoUpload}
+              className="mt-1 block w-full text-xs text-slate-600 file:mr-3 file:min-h-[40px] file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:text-xs file:font-semibold file:text-slate-800 hover:file:bg-slate-200"
+            />
+            {photoStatus && (
+              <p className="mt-1 text-xs font-medium text-emerald-700">{photoStatus}</p>
+            )}
             <input
               type="text"
               value={evidenceRef}
               onChange={(e) => setEvidenceRef(e.target.value)}
               placeholder="e.g. photo-north-plot.jpg"
-              className="mt-1 min-h-[48px] w-full rounded-xl border border-slate-300 px-3.5 text-base"
+              className="mt-2 min-h-[48px] w-full rounded-xl border border-slate-300 px-3.5 text-base"
             />
           </div>
 

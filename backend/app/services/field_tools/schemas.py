@@ -184,6 +184,11 @@ class JobLogPlaceholder(BaseModel):
     completed_at: Optional[datetime] = None
     completed_area: Optional[float] = None
     area_unit: Optional[str] = None
+    raw_hours: Optional[Decimal] = None
+    stuck_in_soil_minutes: int = 0
+    billable_hours: Optional[Decimal] = None
+    fuel_liters: Optional[Decimal] = None
+    evidence_ref: Optional[str] = None
     farmer_confirmed: Optional[bool] = None
 
 

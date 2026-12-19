@@ -843,6 +843,15 @@ def test_sprint2_task1_field_complete_with_stuck_in_soil_pause(test_context):
     assert dup_res.status_code == 409
     assert dup_res.json()["error"]["code"] == "JOB_ALREADY_COMPLETED"
 
+    # C1 sign-off / C4 draft-billing read DTO via booking job-log
+    handoff = client.get("/api/v1/bookings/bkg-101/job-log")
+    assert handoff.status_code == 200
+    h_data = handoff.json()["data"]
+    assert h_data["raw_hours"] == "3.50"
+    assert h_data["stuck_in_soil_minutes"] == 30
+    assert h_data["billable_hours"] == "3.00"
+    assert h_data["evidence_ref"] == "photo-soil-01.jpg"
+
 
 def test_sprint2_task1_field_complete_zero_pause_and_validation_errors(test_context):
     client, _repo, actor_holder, _config = test_context

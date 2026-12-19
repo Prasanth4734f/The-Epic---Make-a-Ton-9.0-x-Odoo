@@ -190,6 +190,11 @@ export interface JobLogPlaceholder {
   completed_at?: string | null;
   completed_area?: number | null;
   area_unit?: string | null;
+  raw_hours?: string | null;
+  stuck_in_soil_minutes?: number;
+  billable_hours?: string | null;
+  fuel_liters?: string | null;
+  evidence_ref?: string | null;
   farmer_confirmed?: boolean | null;
 }
 

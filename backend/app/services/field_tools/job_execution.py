@@ -79,6 +79,26 @@ class JobExecutionService:
                 status="pending",
                 message="No field operation started yet",
             )
+        raw_hours: Optional[Decimal] = None
+        if job.start_hour_meter is not None and job.end_hour_meter is not None:
+            raw_hours = Decimal(str(round(job.end_hour_meter - job.start_hour_meter, 2))).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+        billable_hours: Optional[Decimal] = (
+            Decimal(str(job.elapsed_hours)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if job.elapsed_hours is not None
+            else raw_hours
+        )
+        stuck_mins = 0
+        if raw_hours is not None and billable_hours is not None and raw_hours > billable_hours:
+            stuck_mins = int(((raw_hours - billable_hours) * Decimal("60")).to_integral_value(rounding=ROUND_HALF_UP))
+        total_fuel: Optional[Decimal] = None
+        if job.fuel_logs:
+            total_fuel = sum(
+                (Decimal(str(fl.liters)) for fl in job.fuel_logs),
+                Decimal("0.00"),
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
         return JobLogPlaceholder(
             booking_id=booking_id,
             job_id=job.id,
@@ -89,6 +109,11 @@ class JobExecutionService:
             completed_at=job.completed_at,
             completed_area=job.completed_area,
             area_unit=job.area_unit,
+            raw_hours=raw_hours,
+            stuck_in_soil_minutes=stuck_mins,
+            billable_hours=billable_hours,
+            fuel_liters=total_fuel,
+            evidence_ref=job.evidence_refs[0] if job.evidence_refs else None,
             farmer_confirmed=job.farmer_confirmed,
         )
 
