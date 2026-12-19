@@ -167,3 +167,29 @@ test("Sprint 2 Task 1: completeFieldJob excludes STUCK_IN_SOIL pause and blocks 
     (err: unknown) => err instanceof FieldToolsApiError && err.code === "JOB_ALREADY_COMPLETED"
   );
 });
+
+test("Sprint 2 Task 2: recordFieldFuel validates positive liters and meter continuity", async () => {
+  process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS = "true";
+
+  const saved = await fieldToolsService.recordFieldFuel({
+    machine_id: "mach-tr-01",
+    job_id: "job-101",
+    liters_filled: 15.5,
+    hour_meter_reading: 1247.0,
+    cost_inr: 1400.0,
+  });
+  assert.equal(saved.liters_filled, "15.50");
+  assert.equal(saved.hour_meter_reading, "1247.00");
+  assert.equal(saved.cost_inr, "1400.00");
+
+  await assert.rejects(
+    () =>
+      fieldToolsService.recordFieldFuel({
+        machine_id: "mach-tr-01",
+        job_id: "job-101",
+        liters_filled: 10,
+        hour_meter_reading: 1246.5,
+      }),
+    (err: unknown) => err instanceof FieldToolsApiError && err.code === "INVALID_METER_READING"
+  );
+});

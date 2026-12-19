@@ -252,10 +252,10 @@ class SQLAlchemyFieldToolsRepository:
         return record.model_copy(update={"id": str(orm.id)})
 
     def add_fuel_log_record(self, record: FuelLogRecord) -> FuelLogRecord:
-        job_int = _parse_int_id(record.job_id)
+        job_int = _parse_int_id(record.job_id) if record.job_id is not None else None
         machine_int = _parse_int_id(record.machine_id)
         user_int = _parse_int_id(record.recorded_by_user_id)
-        if job_int is None or machine_int is None or user_int is None:
+        if machine_int is None or user_int is None:
             raise ValueError("Invalid integer foreign key for FuelLogRecord")
 
         orm = FuelLogORM(
@@ -264,20 +264,28 @@ class SQLAlchemyFieldToolsRepository:
             recorded_by_user_id=user_int,
             liters=Decimal(str(round(record.liters, 2))),
             hour_meter_at_refuel=_to_decimal(record.hour_meter_at_refuel),
+            cost_inr=_to_decimal(record.cost_inr),
             logged_at=record.logged_at,
             notes=record.notes,
         )
         self._db.add(orm)
         self._db.flush()
 
-        # Keep shared Job.fuel_liters aggregate synced for C4 Finance ROI summaries
-        total_liters = self._db.scalar(
-            select(func.coalesce(func.sum(FuelLogORM.liters), 0)).where(FuelLogORM.job_id == job_int)
-        )
-        job_orm = self._db.scalar(select(Job).where(Job.id == job_int))
-        if job_orm is not None and total_liters is not None:
-            job_orm.fuel_liters = Decimal(str(total_liters))
-            self._db.flush()
+        # Keep shared Job.fuel_liters / fuel_cost aggregate synced for C4 Finance ROI summaries
+        if job_int is not None:
+            total_liters = self._db.scalar(
+                select(func.coalesce(func.sum(FuelLogORM.liters), 0)).where(FuelLogORM.job_id == job_int)
+            )
+            total_cost = self._db.scalar(
+                select(func.coalesce(func.sum(FuelLogORM.cost_inr), 0)).where(FuelLogORM.job_id == job_int)
+            )
+            job_orm = self._db.scalar(select(Job).where(Job.id == job_int))
+            if job_orm is not None:
+                if total_liters is not None:
+                    job_orm.fuel_liters = Decimal(str(total_liters))
+                if record.cost_inr is not None and total_cost is not None:
+                    job_orm.fuel_cost = Decimal(str(total_cost))
+                self._db.flush()
 
         return record.model_copy(update={"id": str(orm.id)})
 
@@ -304,6 +312,37 @@ class SQLAlchemyFieldToolsRepository:
             return None
         m = self._db.scalar(select(Machine).where(Machine.id == machine_int))
         return self._to_machine_catalog_record(m) if m else None
+
+    def get_latest_machine_hour_meter(self, machine_id: str) -> Optional[float]:
+        machine_int = _parse_int_id(machine_id)
+        if machine_int is None:
+            return None
+        readings: list[float] = []
+        max_hm = self._db.scalar(
+            select(func.max(HourMeterRecordORM.reading_value)).where(
+                HourMeterRecordORM.machine_id == machine_int
+            )
+        )
+        if max_hm is not None:
+            readings.append(float(max_hm))
+        max_fuel_hm = self._db.scalar(
+            select(func.max(FuelLogORM.hour_meter_at_refuel)).where(
+                FuelLogORM.machine_id == machine_int
+            )
+        )
+        if max_fuel_hm is not None:
+            readings.append(float(max_fuel_hm))
+        job_rows = self._db.execute(
+            select(Job.start_hour_meter, Job.end_hour_meter)
+            .join(Assignment, Job.assignment_id == Assignment.id)
+            .where(Assignment.machine_id == machine_int)
+        ).all()
+        for start_m, end_m in job_rows:
+            if start_m is not None:
+                readings.append(float(start_m))
+            if end_m is not None:
+                readings.append(float(end_m))
+        return max(readings) if readings else None
 
     def list_tools(
         self,

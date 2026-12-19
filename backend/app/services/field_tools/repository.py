@@ -62,6 +62,8 @@ class FieldToolsRepository(Protocol):
 
     def get_machine(self, machine_id: str) -> Optional[MachineCatalogRecord]: ...
 
+    def get_latest_machine_hour_meter(self, machine_id: str) -> Optional[float]: ...
+
     def list_tools(
         self,
         status: Optional[ToolStatus] = None,
@@ -90,6 +92,7 @@ class InMemoryFieldToolsRepository:
         self._machines: dict[str, MachineCatalogRecord] = {}
         self._tools: dict[str, ToolRecord] = {}
         self._transactions: dict[str, ToolTransactionRecord] = {}
+        self._standalone_fuel_logs: list[FuelLogRecord] = []
         if seed_defaults:
             self._seed_mock_data()
 
@@ -146,9 +149,11 @@ class InMemoryFieldToolsRepository:
 
     def add_fuel_log_record(self, record: FuelLogRecord) -> FuelLogRecord:
         with self._lock:
-            job = self._jobs[record.job_id]
             stored = record.model_copy(deep=True)
-            job.fuel_logs.append(stored)
+            if stored.job_id is not None and stored.job_id in self._jobs:
+                self._jobs[stored.job_id].fuel_logs.append(stored)
+            else:
+                self._standalone_fuel_logs.append(stored)
             return stored.model_copy(deep=True)
 
     def list_machines(
@@ -170,6 +175,28 @@ class InMemoryFieldToolsRepository:
         with self._lock:
             machine = self._machines.get(machine_id)
             return machine.model_copy(deep=True) if machine else None
+
+    def get_latest_machine_hour_meter(self, machine_id: str) -> Optional[float]:
+        with self._lock:
+            readings: list[float] = []
+            for job in self._jobs.values():
+                if job.machine.id != machine_id:
+                    continue
+                if job.machine.last_hour_meter is not None:
+                    readings.append(job.machine.last_hour_meter)
+                if job.start_hour_meter is not None:
+                    readings.append(job.start_hour_meter)
+                if job.end_hour_meter is not None:
+                    readings.append(job.end_hour_meter)
+                for hm in job.hour_meter_records:
+                    readings.append(hm.reading_value)
+                for fl in job.fuel_logs:
+                    if fl.hour_meter_at_refuel is not None:
+                        readings.append(fl.hour_meter_at_refuel)
+            for fl in self._standalone_fuel_logs:
+                if fl.machine_id == machine_id and fl.hour_meter_at_refuel is not None:
+                    readings.append(fl.hour_meter_at_refuel)
+            return max(readings) if readings else None
 
     def list_tools(
         self,

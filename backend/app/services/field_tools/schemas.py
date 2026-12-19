@@ -132,11 +132,12 @@ class FuelLogRecord(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
-    job_id: str
+    job_id: Optional[str] = None
     machine_id: str
     recorded_by_user_id: str
     liters: float
     hour_meter_at_refuel: Optional[float] = None
+    cost_inr: Optional[float] = None
     logged_at: datetime
     notes: Optional[str] = None
 
@@ -218,6 +219,32 @@ class FieldJobCompleteResponse(BaseModel):
     billable_hours: Decimal
     evidence_ref: Optional[str] = None
     farmer_confirmed: bool = False
+    notes: Optional[str] = None
+
+
+class FieldFuelCreateRequest(BaseModel):
+    """Sprint 2 Task 2 fuel-fill attribution payload."""
+
+    machine_id: str = Field(min_length=1, max_length=64)
+    job_id: Optional[str] = Field(default=None, max_length=64)
+    liters_filled: Decimal
+    hour_meter_reading: Decimal
+    cost_inr: Optional[Decimal] = None
+    recorded_at: Optional[datetime] = None
+    notes: Optional[str] = Field(default=None, max_length=500)
+
+
+class FieldFuelResponse(BaseModel):
+    """Sprint 2 Task 2 fuel-fill attribution response."""
+
+    fuel_log_id: str
+    machine_id: str
+    job_id: Optional[str] = None
+    liters_filled: Decimal
+    hour_meter_reading: Decimal
+    cost_inr: Optional[Decimal] = None
+    recorded_at: datetime
+    recorded_by_user_id: str
     notes: Optional[str] = None
 
 

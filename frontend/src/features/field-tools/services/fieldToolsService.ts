@@ -6,6 +6,8 @@ import {
 import type {
   ApiEnvelope,
   AssignedJob,
+  FieldFuelCreateRequest,
+  FieldFuelResponse,
   FieldJobCompleteRequest,
   FieldJobCompleteResponse,
   FieldToolsFeatureFlags,
@@ -425,6 +427,106 @@ class MockFieldToolsStore {
     return structuredClone(record);
   }
 
+  recordFieldFuel(payload: FieldFuelCreateRequest): FieldFuelResponse {
+    if (!Number.isFinite(payload.liters_filled) || payload.liters_filled <= 0) {
+      throw new FieldToolsApiError("VALIDATION_ERROR", "liters_filled must be greater than zero");
+    }
+    if (!Number.isFinite(payload.hour_meter_reading) || payload.hour_meter_reading < 0) {
+      throw new FieldToolsApiError(
+        "INVALID_METER_READING",
+        "hour_meter_reading cannot be negative"
+      );
+    }
+    if (
+      payload.cost_inr !== undefined &&
+      payload.cost_inr !== null &&
+      (!Number.isFinite(payload.cost_inr) || payload.cost_inr < 0)
+    ) {
+      throw new FieldToolsApiError("VALIDATION_ERROR", "cost_inr cannot be negative");
+    }
+
+    const matchingJobs = this.jobs.filter((j) => j.machine.id === payload.machine_id);
+    if (matchingJobs.length === 0) {
+      throw new FieldToolsApiError(
+        "MACHINE_NOT_FOUND",
+        `Machine '${payload.machine_id}' not found`
+      );
+    }
+
+    let linkedJob: AssignedJob | undefined;
+    if (payload.job_id) {
+      linkedJob = this.jobs.find((j) => j.id === payload.job_id);
+      if (!linkedJob) {
+        throw new FieldToolsApiError("JOB_NOT_FOUND", `Job '${payload.job_id}' not found`);
+      }
+      if (linkedJob.machine.id !== payload.machine_id) {
+        throw new FieldToolsApiError(
+          "VALIDATION_ERROR",
+          "job_id does not belong to the specified machine_id"
+        );
+      }
+    }
+
+    const readings: number[] = [];
+    for (const j of matchingJobs) {
+      if (j.machine.last_hour_meter !== undefined && j.machine.last_hour_meter !== null) {
+        readings.push(j.machine.last_hour_meter);
+      }
+      if (j.start_hour_meter !== undefined && j.start_hour_meter !== null) {
+        readings.push(j.start_hour_meter);
+      }
+      if (j.end_hour_meter !== undefined && j.end_hour_meter !== null) {
+        readings.push(j.end_hour_meter);
+      }
+      for (const fl of j.fuel_logs) {
+        if (fl.hour_meter_at_refuel !== undefined && fl.hour_meter_at_refuel !== null) {
+          readings.push(fl.hour_meter_at_refuel);
+        }
+      }
+    }
+    const maxMeter = readings.length > 0 ? Math.max(...readings) : null;
+    if (maxMeter !== null && payload.hour_meter_reading < maxMeter) {
+      throw new FieldToolsApiError(
+        "INVALID_METER_READING",
+        `hour_meter_reading (${payload.hour_meter_reading.toFixed(2)}) cannot be less than previous reading (${maxMeter.toFixed(2)})`
+      );
+    }
+
+    const loggedAt = payload.recorded_at ?? new Date().toISOString();
+    const logId = `fuel-${Date.now()}`;
+    if (linkedJob) {
+      linkedJob.fuel_logs.push({
+        id: logId,
+        job_id: linkedJob.id,
+        machine_id: payload.machine_id,
+        recorded_by_user_id: MOCK_CURRENT_OPERATOR_ID,
+        liters: Number(payload.liters_filled.toFixed(2)),
+        hour_meter_at_refuel: Number(payload.hour_meter_reading.toFixed(2)),
+        cost_inr:
+          payload.cost_inr !== undefined && payload.cost_inr !== null
+            ? Number(payload.cost_inr.toFixed(2))
+            : null,
+        logged_at: loggedAt,
+        notes: payload.notes ?? null,
+      });
+    }
+
+    return {
+      fuel_log_id: logId,
+      machine_id: payload.machine_id,
+      job_id: payload.job_id ?? null,
+      liters_filled: payload.liters_filled.toFixed(2),
+      hour_meter_reading: payload.hour_meter_reading.toFixed(2),
+      cost_inr:
+        payload.cost_inr !== undefined && payload.cost_inr !== null
+          ? payload.cost_inr.toFixed(2)
+          : null,
+      recorded_at: loggedAt,
+      recorded_by_user_id: MOCK_CURRENT_OPERATOR_ID,
+      notes: payload.notes ?? null,
+    };
+  }
+
   listTools(): ToolRecord[] {
     return structuredClone(this.tools);
   }
@@ -570,6 +672,16 @@ export const fieldToolsService = {
       return mockStore.recordFuelLog(jobId, payload);
     }
     return requestJson<FuelLogRecord>(`/jobs/${jobId}/fuel-logs`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async recordFieldFuel(payload: FieldFuelCreateRequest): Promise<FieldFuelResponse> {
+    if (getFieldToolsFeatureFlags().useMockData) {
+      return mockStore.recordFieldFuel(payload);
+    }
+    return requestJson<FieldFuelResponse>("/field/fuel", {
       method: "POST",
       body: JSON.stringify(payload),
     });

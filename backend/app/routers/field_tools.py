@@ -31,6 +31,7 @@ from app.services.field_tools.repository import FieldToolsRepository, InMemoryFi
 from app.services.field_tools.sqlalchemy_repository import SQLAlchemyFieldToolsRepository
 from app.services.field_tools.schemas import (
     ActorContext,
+    FieldFuelCreateRequest,
     FieldJobCompleteRequest,
     FieldToolsConfig,
     FuelLogCreateRequest,
@@ -280,6 +281,20 @@ def record_fuel_log(
     return _execute(
         lambda: FuelLogService(repo, config).record_fuel_log(job_id, payload, actor),
         success_message="Fuel log recorded",
+        status_code=201,
+    )
+
+
+@router.post("/field/fuel")
+def record_field_fuel(
+    payload: FieldFuelCreateRequest,
+    actor: ActorContext = Depends(get_current_actor),
+    repo: FieldToolsRepository = Depends(get_repository),
+    config: FieldToolsConfig = Depends(get_field_tools_config),
+) -> JSONResponse:
+    return _execute(
+        lambda: FuelLogService(repo, config).record_field_fuel(payload, actor),
+        success_message="Diesel fill recorded",
         status_code=201,
     )
 

@@ -12,6 +12,7 @@ from .schemas import ActorContext, JobRecord
 
 
 OPERATOR_EXECUTION_ROLES = {"operator", "supervisor", "admin"}
+FUEL_LOG_ROLES = {"operator", "dispatcher", "owner", "supervisor", "admin"}
 READ_DASHBOARD_ROLES = {"operator", "supervisor", "dispatcher", "owner", "admin"}
 TOOL_VIEW_ROLES = {"operator", "supervisor", "dispatcher", "owner", "farmer", "admin"}
 TOOL_CHECKOUT_ROLES = {"operator", "supervisor", "admin"}

@@ -921,3 +921,147 @@ def test_sprint2_task1_field_complete_zero_pause_and_validation_errors(test_cont
     assert data["stuck_in_soil_minutes"] == 0
     assert data["billable_hours"] == "2.00"
     assert data["status"] == "COMPLETED"
+
+
+def test_sprint2_task2_field_fuel_happy_path_and_meter_continuity(test_context):
+    client, _repo, _actor, _config = test_context
+
+    # Happy-path fuel fill linked to both machine_id and job_id
+    res = client.post(
+        "/api/v1/field/fuel",
+        json={
+            "machine_id": "mach-tr-01",
+            "job_id": "job-101",
+            "liters_filled": "20.50",
+            "hour_meter_reading": "1245.00",
+            "cost_inr": "1845.00",
+            "recorded_at": "2026-12-19T09:15:00Z",
+            "notes": "Morning diesel top-up",
+        },
+    )
+    assert res.status_code == 201
+    body = res.json()
+    assert body["success"] is True
+    data = body["data"]
+    assert data["machine_id"] == "mach-tr-01"
+    assert data["job_id"] == "job-101"
+    assert data["liters_filled"] == "20.50"
+    assert data["hour_meter_reading"] == "1245.00"
+    assert data["cost_inr"] == "1845.00"
+    assert data["recorded_by_user_id"] == OP_1.user_id
+
+    # Hour-meter regression below 1245.00 -> 422 INVALID_METER_READING
+    regress_res = client.post(
+        "/api/v1/field/fuel",
+        json={
+            "machine_id": "mach-tr-01",
+            "job_id": "job-101",
+            "liters_filled": "10.00",
+            "hour_meter_reading": "1244.00",
+        },
+    )
+    assert regress_res.status_code == 422
+    assert regress_res.json()["error"]["code"] == "INVALID_METER_READING"
+
+
+def test_sprint2_task2_field_fuel_validations_and_auth(test_context):
+    client, _repo, actor_holder, _config = test_context
+
+    # Unauthenticated -> 401
+    actor_holder.actor = None
+    assert (
+        client.post(
+            "/api/v1/field/fuel",
+            json={
+                "machine_id": "mach-tr-01",
+                "job_id": "job-101",
+                "liters_filled": "10.00",
+                "hour_meter_reading": "1245.00",
+            },
+        ).status_code
+        == 401
+    )
+
+    # Farmer role -> 403
+    actor_holder.actor = FARMER
+    assert (
+        client.post(
+            "/api/v1/field/fuel",
+            json={
+                "machine_id": "mach-tr-01",
+                "job_id": "job-101",
+                "liters_filled": "10.00",
+                "hour_meter_reading": "1245.00",
+            },
+        ).status_code
+        == 403
+    )
+
+    actor_holder.actor = OP_1
+
+    # Zero or negative liters_filled -> 422
+    assert (
+        client.post(
+            "/api/v1/field/fuel",
+            json={
+                "machine_id": "mach-tr-01",
+                "job_id": "job-101",
+                "liters_filled": "0",
+                "hour_meter_reading": "1245.00",
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/v1/field/fuel",
+            json={
+                "machine_id": "mach-tr-01",
+                "job_id": "job-101",
+                "liters_filled": "-5.00",
+                "hour_meter_reading": "1245.00",
+            },
+        ).status_code
+        == 422
+    )
+
+    # Negative cost_inr -> 422
+    assert (
+        client.post(
+            "/api/v1/field/fuel",
+            json={
+                "machine_id": "mach-tr-01",
+                "job_id": "job-101",
+                "liters_filled": "12.00",
+                "hour_meter_reading": "1245.00",
+                "cost_inr": "-100.00",
+            },
+        ).status_code
+        == 422
+    )
+
+    # Unknown machine_id -> 404
+    missing_m = client.post(
+        "/api/v1/field/fuel",
+        json={
+            "machine_id": "mach-unknown",
+            "job_id": "job-101",
+            "liters_filled": "12.00",
+            "hour_meter_reading": "1245.00",
+        },
+    )
+    assert missing_m.status_code == 404
+    assert missing_m.json()["error"]["code"] == "MACHINE_NOT_FOUND"
+
+    # Unknown job_id -> 404
+    missing_j = client.post(
+        "/api/v1/field/fuel",
+        json={
+            "machine_id": "mach-tr-01",
+            "job_id": "job-unknown",
+            "liters_filled": "12.00",
+            "hour_meter_reading": "1245.00",
+        },
+    )
+    assert missing_j.status_code == 404
+    assert missing_j.json()["error"]["code"] == "JOB_NOT_FOUND"

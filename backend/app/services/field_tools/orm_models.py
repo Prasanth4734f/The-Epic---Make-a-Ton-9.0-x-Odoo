@@ -69,11 +69,12 @@ class FuelLogORM(Base):
     __tablename__ = "c3_fuel_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), nullable=False, index=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"), nullable=True, index=True)
     machine_id: Mapped[int] = mapped_column(ForeignKey("machines.id"), nullable=False, index=True)
     recorded_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     liters: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     hour_meter_at_refuel: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    cost_inr: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     logged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 

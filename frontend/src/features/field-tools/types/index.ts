@@ -59,11 +59,12 @@ export interface HourMeterRecord {
 
 export interface FuelLogRecord {
   id: string;
-  job_id: string;
+  job_id?: string | null;
   machine_id: string;
   recorded_by_user_id: string;
   liters: number;
   hour_meter_at_refuel?: number | null;
+  cost_inr?: number | null;
   logged_at: string;
   notes?: string | null;
 }
@@ -220,5 +221,27 @@ export interface FieldJobCompleteResponse {
   billable_hours: string;
   evidence_ref?: string | null;
   farmer_confirmed: boolean;
+  notes?: string | null;
+}
+
+export interface FieldFuelCreateRequest {
+  machine_id: string;
+  job_id?: string | null;
+  liters_filled: number;
+  hour_meter_reading: number;
+  cost_inr?: number | null;
+  recorded_at?: string;
+  notes?: string;
+}
+
+export interface FieldFuelResponse {
+  fuel_log_id: string;
+  machine_id: string;
+  job_id?: string | null;
+  liters_filled: string;
+  hour_meter_reading: string;
+  cost_inr?: string | null;
+  recorded_at: string;
+  recorded_by_user_id: string;
   notes?: string | null;
 }

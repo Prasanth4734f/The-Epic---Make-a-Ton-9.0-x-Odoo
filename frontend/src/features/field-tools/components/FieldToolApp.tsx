@@ -3,10 +3,11 @@
 import { useState } from "react";
 import { useFieldTools } from "../hooks/useFieldTools";
 import { setMockModeOverride } from "../services/fieldToolsService";
+import { FuelLogForm } from "./FuelLogForm";
 import { MobileJobLogger } from "./MobileJobLogger";
 import { OperatorDashboard } from "./OperatorDashboard";
 
-type AppView = "mobile" | "workspace";
+type AppView = "mobile" | "fuel" | "workspace";
 
 export function FieldToolApp() {
   const { jobs, flags, loading, refreshAll } = useFieldTools();
@@ -38,6 +39,17 @@ export function FieldToolApp() {
             </button>
             <button
               type="button"
+              onClick={() => setView("fuel")}
+              className={`min-h-[40px] rounded-lg px-3.5 text-xs font-bold ${
+                view === "fuel"
+                  ? "bg-slate-900 text-white"
+                  : "border border-slate-200 bg-white text-slate-700"
+              }`}
+            >
+              Diesel / Fuel
+            </button>
+            <button
+              type="button"
               onClick={() => setView("workspace")}
               className={`min-h-[40px] rounded-lg px-3.5 text-xs font-bold ${
                 view === "workspace"
@@ -66,6 +78,10 @@ export function FieldToolApp() {
       {view === "mobile" ? (
         <div className="mx-auto max-w-xl px-4 py-5">
           <MobileJobLogger jobs={jobs} loading={loading} onRefresh={refreshAll} />
+        </div>
+      ) : view === "fuel" ? (
+        <div className="mx-auto max-w-xl px-4 py-5">
+          <FuelLogForm jobs={jobs} onRefresh={refreshAll} />
         </div>
       ) : (
         <OperatorDashboard />
