@@ -1,0 +1,111 @@
+import type { AssignedJob, ToolRecord } from "../types";
+
+export const MOCK_CURRENT_OPERATOR_ID = "op-1";
+
+export const INITIAL_MOCK_JOBS: AssignedJob[] = [
+  {
+    id: "job-101",
+    assignment_id: "asg-101",
+    booking_id: "bkg-101",
+    operator_id: "op-1",
+    service_type: "Tractor rotavator",
+    scheduled_date: "2026-12-19",
+    status: "assigned",
+    machine: {
+      id: "mach-tr-01",
+      name: "Mahindra 575 DI #1",
+      machine_type: "tractor",
+      registration_no: "AP-07-TR-101",
+      hour_meter_required: true,
+      last_hour_meter: 1240.0,
+    },
+    farmer: {
+      id: "frm-01",
+      name: "Ramesh Rao",
+      phone: "9000000001",
+    },
+    field: {
+      id: "fld-01",
+      village_name: "Kothapalli",
+      area: 4.5,
+      area_unit: "acre",
+    },
+    evidence_refs: [],
+    hour_meter_records: [],
+    fuel_logs: [],
+  },
+  {
+    id: "job-102",
+    assignment_id: "asg-102",
+    booking_id: "bkg-102",
+    operator_id: "op-1",
+    service_type: "Seed drill",
+    scheduled_date: "2026-12-19",
+    status: "in_progress",
+    machine: {
+      id: "mach-sd-02",
+      name: "Seed Drill 9-Tyne #2",
+      machine_type: "seed_drill",
+      hour_meter_required: false,
+    },
+    farmer: {
+      id: "frm-02",
+      name: "Sita Devi",
+      phone: "9000000002",
+    },
+    field: {
+      id: "fld-02",
+      village_name: "Madhavaram",
+      area: 3.0,
+      area_unit: "acre",
+    },
+    started_at: "2026-12-19T07:15:00Z",
+    machine_condition_start: "good",
+    notes: "Sowing started on east boundary",
+    evidence_refs: [],
+    hour_meter_records: [],
+    fuel_logs: [],
+  },
+];
+
+export const INITIAL_MOCK_TOOLS: ToolRecord[] = [
+  {
+    id: "tool-01",
+    tool_code: "ST-SPRAY-01",
+    name: "Knapsack Sprayer 16L",
+    category: "Sprayer",
+    status: "available",
+    current_condition: "good",
+  },
+  {
+    id: "tool-02",
+    tool_code: "ST-JACK-01",
+    name: "Hydraulic Tractor Jack 10T",
+    category: "Maintenance",
+    status: "checked_out",
+    current_condition: "good",
+    checked_out_by_operator_id: "op-1",
+    checked_out_at: "2026-12-19T06:45:00Z",
+    active_job_id: "job-102",
+  },
+  {
+    id: "tool-03",
+    tool_code: "ST-GREASE-02",
+    name: "Heavy Duty Grease Gun",
+    category: "Maintenance",
+    status: "checked_out",
+    current_condition: "fair",
+    checked_out_by_operator_id: "op-2",
+    checked_out_at: "2026-12-19T07:30:00Z",
+    active_job_id: "job-103",
+  },
+  {
+    id: "tool-04",
+    tool_code: "ST-CHAIN-01",
+    name: "Tow Chain Heavy 5m",
+    category: "Recovery",
+    status: "maintenance",
+    current_condition: "damaged",
+    notes: "Hook inspection pending",
+  },
+];
