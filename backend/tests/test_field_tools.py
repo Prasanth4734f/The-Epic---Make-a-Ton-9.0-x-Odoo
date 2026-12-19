@@ -472,3 +472,196 @@ def test_supervisor_can_return_checked_out_tool(test_context):
     assert res.status_code == 200
     assert res.json()["data"]["tool"]["status"] == "available"
     assert res.json()["data"]["transaction"]["status"] == "returned"
+
+
+def test_sqlalchemy_repository_end_to_end_with_shared_models():
+    """Verify C3 services and router work against shared `app.models` in SQLite."""
+    from datetime import datetime, timedelta, timezone
+    from decimal import Decimal
+    from sqlalchemy import create_engine, select
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app.db import Base
+    from app.models import (
+        Assignment,
+        Booking,
+        BookingStatus,
+        Farmer,
+        Field,
+        Job,
+        Machine,
+        Operator,
+        ServiceType,
+        User,
+        UserRole,
+        Village,
+    )
+    from app.services.field_tools.orm_models import ToolORM  # noqa: F401
+    from app.services.field_tools.sqlalchemy_repository import SQLAlchemyFieldToolsRepository
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(bind=engine)
+    SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    db = SessionLocal()
+
+    try:
+        user_op = User(
+            username="op_sai",
+            full_name="Sai Operator",
+            phone="9800000010",
+            password_hash="hashed",
+            role=UserRole.OPERATOR,
+        )
+        village = Village(name="Sanwer", district="Indore")
+        db.add_all([user_op, village])
+        db.flush()
+
+        farmer = Farmer(name="Ramesh Patel", phone="9826011111", village_id=village.id)
+        db.add(farmer)
+        db.flush()
+
+        field = Field(
+            farmer_id=farmer.id,
+            village_id=village.id,
+            label="North Plot",
+            area_acres=Decimal("4.50"),
+            crop="Soybean",
+        )
+        machine = Machine(
+            code="TR-01",
+            name="Swaraj 744 + Rotavator",
+            service_type=ServiceType.TRACTOR_ROTAVATOR,
+        )
+        operator = Operator(user_id=user_op.id, name="Sai Operator", phone="9800000010")
+        db.add_all([field, machine, operator])
+        db.flush()
+
+        now = datetime(2026, 12, 19, 7, 0, tzinfo=timezone.utc)
+        booking = Booking(
+            farmer_id=farmer.id,
+            field_id=field.id,
+            service_type=ServiceType.TRACTOR_ROTAVATOR,
+            status=BookingStatus.ASSIGNED,
+            requested_date=now,
+        )
+        db.add(booking)
+        db.flush()
+
+        assignment = Assignment(
+            booking_id=booking.id,
+            machine_id=machine.id,
+            operator_id=operator.id,
+            scheduled_start=now,
+            scheduled_end=now + timedelta(hours=3),
+        )
+        db.add(assignment)
+        db.flush()
+
+        shared_job = Job(assignment_id=assignment.id, booking_id=booking.id)
+        tool = ToolORM(
+            tool_code="ST-SPRAY-01",
+            name="Knapsack Sprayer 16L",
+            category="Sprayer",
+            status="available",
+            current_condition="good",
+        )
+        db.add_all([shared_job, tool])
+        db.commit()
+
+        repo = SQLAlchemyFieldToolsRepository(db)
+        actor = ActorContext(
+            user_id=str(user_op.id),
+            role="operator",
+            operator_id=str(operator.id),
+            name=user_op.full_name,
+        )
+        config = FieldToolsConfig(
+            enable_fuel_logs=True,
+            enable_farmer_confirmation=True,
+            enable_evidence_refs=True,
+        )
+
+        app = FastAPI()
+        register_field_tools_exception_handlers(app)
+        app.include_router(router, prefix="/api/v1")
+        app.dependency_overrides[get_repository] = lambda: repo
+        app.dependency_overrides[get_field_tools_config] = lambda: config
+        app.dependency_overrides[get_current_actor] = lambda: actor
+
+        client = TestClient(app)
+
+        # List jobs via SQLAlchemy join
+        jobs_res = client.get("/api/v1/operator/jobs")
+        assert jobs_res.status_code == 200
+        assert len(jobs_res.json()["data"]) == 1
+        job_id = jobs_res.json()["data"][0]["id"]
+
+        # Checkout tool, start job, log fuel, complete job, return tool
+        tool_id = str(tool.id)
+        assert (
+            client.post(
+                f"/api/v1/tools/{tool_id}/checkout",
+                json={"job_id": job_id, "condition_on_checkout": "good"},
+            ).status_code
+            == 201
+        )
+        assert (
+            client.post(
+                f"/api/v1/jobs/{job_id}/start",
+                json={
+                    "started_at": "2026-12-19T07:05:00Z",
+                    "start_hour_meter": 100.0,
+                    "machine_condition": "good",
+                },
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                f"/api/v1/jobs/{job_id}/fuel-logs",
+                json={"liters": 12.5, "hour_meter_at_refuel": 102.0},
+            ).status_code
+            == 201
+        )
+        complete_res = client.post(
+            f"/api/v1/jobs/{job_id}/complete",
+            json={
+                "completed_at": "2026-12-19T10:35:00Z",
+                "completed_area": 4.5,
+                "end_hour_meter": 103.5,
+                "machine_condition": "good",
+                "farmer_confirmed": True,
+                "evidence_refs": ["field-done.jpg"],
+            },
+        )
+        assert complete_res.status_code == 200
+        assert complete_res.json()["data"]["elapsed_hours"] == 3.5
+
+        assert (
+            client.post(
+                f"/api/v1/tools/{tool_id}/return",
+                json={"condition_on_return": "good"},
+            ).status_code
+            == 200
+        )
+
+        # Verify shared Job & Booking rows updated for C4 Finance
+        db.expire_all()
+        persisted_job = db.scalar(select(Job).where(Job.id == shared_job.id))
+        persisted_booking = db.scalar(select(Booking).where(Booking.id == booking.id))
+        assert persisted_job is not None
+        assert persisted_job.start_hour_meter == Decimal("100.00")
+        assert persisted_job.end_hour_meter == Decimal("103.50")
+        assert persisted_job.completed_area_acres == Decimal("4.50")
+        assert persisted_job.fuel_liters == Decimal("12.50")
+        assert persisted_job.farmer_confirmed is True
+        assert persisted_job.completed_at is not None
+        assert persisted_booking is not None
+        assert persisted_booking.status == BookingStatus.COMPLETED
+    finally:
+        db.close()

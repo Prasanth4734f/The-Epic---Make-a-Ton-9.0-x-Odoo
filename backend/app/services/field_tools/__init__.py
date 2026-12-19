@@ -13,6 +13,7 @@ from .fuel_log import FuelLogService
 from .hour_meter import HourMeterService
 from .job_execution import JobExecutionService
 from .repository import FieldToolsRepository, InMemoryFieldToolsRepository
+from .sqlalchemy_repository import SQLAlchemyFieldToolsRepository
 from .tool_tracking import ToolTrackingService
 
 __all__ = [
@@ -27,6 +28,7 @@ __all__ = [
     "InMemoryFieldToolsRepository",
     "JobExecutionService",
     "NotFoundError",
+    "SQLAlchemyFieldToolsRepository",
     "ToolTrackingService",
     "UnauthorizedError",
 ]

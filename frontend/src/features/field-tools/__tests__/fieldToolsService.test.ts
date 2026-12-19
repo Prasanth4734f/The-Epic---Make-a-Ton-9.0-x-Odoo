@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  FieldToolsApiError,
+  fieldToolsService,
+} from "../services/fieldToolsService";
+
+test("mock mode lists assigned jobs and completes start -> complete lifecycle", async () => {
+  process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS = "true";
+
+  const jobs = await fieldToolsService.getOperatorJobs();
+  assert.ok(jobs.length >= 2);
+  const target = jobs.find((j) => j.id === "job-101");
+  assert.ok(target);
+  assert.equal(target.status, "assigned");
+
+  const started = await fieldToolsService.startJob("job-101", {
+    start_hour_meter: 1242.5,
+    machine_condition: "good",
+  });
+  assert.equal(started.status, "in_progress");
+
+  await assert.rejects(
+    () =>
+      fieldToolsService.completeJob("job-101", {
+        completed_area: 4.5,
+        end_hour_meter: 1240.0,
+      }),
+    (err: unknown) => err instanceof FieldToolsApiError && err.code === "INVALID_HOUR_METER"
+  );
+
+  const completed = await fieldToolsService.completeJob("job-101", {
+    completed_area: 4.5,
+    end_hour_meter: 1246.0,
+    machine_condition: "good",
+  });
+  assert.equal(completed.status, "completed");
+  assert.equal(completed.elapsed_hours, 3.5);
+
+  await assert.rejects(
+    () =>
+      fieldToolsService.completeJob("job-101", {
+        completed_area: 5.0,
+        end_hour_meter: 1247.0,
+      }),
+    (err: unknown) => err instanceof FieldToolsApiError && err.code === "JOB_ALREADY_COMPLETED"
+  );
+});
+
+test("mock mode enforces tool checkout conflicts and damaged returns", async () => {
+  process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS = "true";
+
+  const checkout = await fieldToolsService.checkoutTool("tool-01", {
+    condition_on_checkout: "good",
+  });
+  assert.equal(checkout.tool.status, "checked_out");
+
+  await assert.rejects(
+    () =>
+      fieldToolsService.checkoutTool("tool-01", {
+        condition_on_checkout: "good",
+      }),
+    (err: unknown) => err instanceof FieldToolsApiError && err.code === "TOOL_NOT_AVAILABLE"
+  );
+
+  const returned = await fieldToolsService.returnTool("tool-01", {
+    condition_on_return: "damaged",
+    notes: "Nozzle cracked",
+  });
+  assert.equal(returned.tool.status, "maintenance");
+  assert.equal(returned.transaction.status, "returned");
+});
+
+test("live API mode surfaces backend API_CONTRACTS error envelope", async () => {
+  process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS = "false";
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        success: false,
+        error: {
+          code: "JOB_NOT_ASSIGNED",
+          message: "Job is not assigned to the current operator",
+        },
+      }),
+      { status: 403, headers: { "Content-Type": "application/json" } }
+    )) as typeof fetch;
+
+  try {
+    await assert.rejects(
+      () => fieldToolsService.startJob("999", { start_hour_meter: 100 }),
+      (err: unknown) => err instanceof FieldToolsApiError && err.code === "JOB_NOT_ASSIGNED"
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+    process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS = "true";
+  }
+});

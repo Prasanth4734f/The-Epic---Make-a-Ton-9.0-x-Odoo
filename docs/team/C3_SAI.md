@@ -85,19 +85,24 @@ Endpoints implemented in `backend/app/routers/field_tools.py`:
 
 ## 4. Database Requirements Submitted for Central Schema Review
 
-C3 requires the following entities in shared `models.py` + Alembic migrations (coordinated by C4 / Team Lead):
-1. `Job` (`id`, unique `assignment_id`, `booking_id`, `machine_id`, `operator_id`, `status`, `started_at`, `completed_at`, `completed_area`, `area_unit`, `machine_condition_start`, `machine_condition_end`, `farmer_confirmed`, `farmer_confirmation_note`, `evidence_refs`, `notes`).
-2. `HourMeterRecord` (`id`, `job_id`, `machine_id`, `recorded_by_user_id`, `reading_type`, `reading_value`, `recorded_at`, `notes`).
-3. `FuelLog` (`id`, `job_id`, `machine_id`, `recorded_by_user_id`, `liters`, `hour_meter_at_refuel`, `logged_at`, `notes`).
-4. `Tool` (`id`, `tool_code`, `name`, `category`, `status`, `current_condition`, `notes`).
-5. `ToolTransaction` (`id`, `tool_id`, `operator_id`, `job_id`, `status`, `checked_out_at`, `returned_at`, `condition_on_checkout`, `condition_on_return`, `checkout_notes`, `return_notes`) with partial unique index on `(tool_id) WHERE status = 'open'`.
+Shared `backend/app/models.py` already defines `Job` (`id: int`, `assignment_id`, `booking_id`, `start_hour_meter`, `end_hour_meter`, `completed_area_acres`, `rental_days`, `fuel_liters`, `fuel_cost`, `farmer_confirmed`, `completed_at`).
+
+C3 provides `backend/app/services/field_tools/orm_models.py` and `sqlalchemy_repository.py` bridging shared `app.models` with C3 staging tables until C4 / Team Lead integrates these additions into `backend/app/models.py` via Alembic:
+1. `Job` extensions (`c3_job_execution_meta`): `status`, `started_at`, `area_unit`, `machine_condition_start`, `machine_condition_end`, `farmer_confirmation_note`, `evidence_refs_json`, `notes`.
+2. `HourMeterRecord` (`c3_hour_meter_records`): `id`, `job_id`, `machine_id`, `recorded_by_user_id`, `reading_type`, `reading_value`, `recorded_at`, `notes`.
+3. `FuelLog` (`c3_fuel_logs`): `id`, `job_id`, `machine_id`, `recorded_by_user_id`, `liters`, `hour_meter_at_refuel`, `logged_at`, `notes` (syncs aggregate `Job.fuel_liters`).
+4. `Tool` (`c3_tools`): `id`, `tool_code`, `name`, `category`, `status`, `current_condition`, `checked_out_by_operator_id`, `checked_out_at`, `active_job_id`, `notes`.
+5. `ToolTransaction` (`c3_tool_transactions`): `id`, `tool_id`, `operator_id`, `job_id`, `status`, `checked_out_at`, `returned_at`, `condition_on_checkout`, `condition_on_return`, `checkout_notes`, `return_notes` with partial unique index on `(tool_id) WHERE status = 'open'`.
 
 ---
 
 ## 5. Independent Development & Integration Dependencies
 
-- **Mock Mode**: Backend uses `InMemoryFieldToolsRepository` (with isolated sample assignments/tools) until shared `db.py`/`models.py` exist; frontend uses `NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS` fallback in `fieldToolsService.ts`.
+- **Persistence & Mock Mode**:
+  - `InMemoryFieldToolsRepository` provides isolated sample assignments/tools for standalone router tests.
+  - `SQLAlchemyFieldToolsRepository` integrates directly with shared `app.models` (`Assignment`, `Booking`, `Machine`, `Operator`, `Field`, `Farmer`, `Village`, `Job`) and updates `Job` + `Booking.status` for C4 Finance.
+  - Frontend uses `NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS` fallback in `fieldToolsService.ts` and includes unit tests in `frontend/src/features/field-tools/__tests__/fieldToolsService.test.ts`.
 - **Blocked / Pending Shared Approvals**:
-  - From **C1 (Harshitha)**: `Farmer`, `Village`, `Field`, `Booking` schemas and approved area units.
-  - From **C2 (Krishna)**: `Assignment`, `Machine`, `Operator` schemas and decision on whether `Job` is pre-created upon assignment.
-  - From **C4 (Prasanth)**: Shared `auth.py` RBAC dependency, primary key type, and `models.py` / Alembic migration integration.
+  - From **C1 (Harshitha)**: Agreed area units and bigha-to-acre conversion rules (if non-acre units are used).
+  - From **C2 (Krishna)**: Confirmation on whether `Job` rows are pre-created when `Assignment` is created.
+  - From **C4 (Prasanth)**: Merging `backend/app/auth.py` into `main`, integrating C3 ORM tables into `models.py` + Alembic migrations, and confirming `psycopg[binary]` + `alembic` setup.

@@ -57,9 +57,10 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 
   const payload = (await response.json()) as ApiEnvelope<T>;
   if (!response.ok || !payload.success) {
-    const err = !payload.success
-      ? payload.error
-      : { code: "HTTP_ERROR", message: `Request failed with status ${response.status}` };
+    const err =
+      "error" in payload
+        ? payload.error
+        : { code: "HTTP_ERROR", message: `Request failed with status ${response.status}` };
     throw new FieldToolsApiError(err.code, err.message);
   }
   return payload.data;

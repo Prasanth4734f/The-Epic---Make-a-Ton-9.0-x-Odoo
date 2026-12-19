@@ -147,7 +147,7 @@ class JobExecutionService:
                 allow_zero=False,
             )
             completed_at = normalize_utc(payload.completed_at)
-            if job.started_at is not None and completed_at < job.started_at:
+            if job.started_at is not None and completed_at < normalize_utc(job.started_at):
                 raise DomainValidationError("completed_at cannot be earlier than started_at")
 
             end_reading_value: Optional[float] = payload.end_hour_meter
