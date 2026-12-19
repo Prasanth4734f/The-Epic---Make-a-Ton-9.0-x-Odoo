@@ -160,6 +160,27 @@ class SQLAlchemyFieldToolsRepository:
         job_orm, assignment, booking, machine, field, farmer, village = row
         return self._build_job_record(job_orm, assignment, booking, machine, field, farmer, village)
 
+    def get_job_by_booking_id(self, booking_id: str) -> Optional[JobRecord]:
+        booking_int = _parse_int_id(booking_id)
+        if booking_int is None:
+            return None
+
+        stmt = (
+            select(Job, Assignment, Booking, Machine, Field, Farmer, Village)
+            .join(Assignment, Job.assignment_id == Assignment.id)
+            .join(Booking, Job.booking_id == Booking.id)
+            .join(Machine, Assignment.machine_id == Machine.id)
+            .join(Field, Booking.field_id == Field.id)
+            .join(Farmer, Booking.farmer_id == Farmer.id)
+            .join(Village, Farmer.village_id == Village.id)
+            .where(Job.booking_id == booking_int)
+        )
+        row = self._db.execute(stmt).first()
+        if row is None:
+            return None
+        job_orm, assignment, booking, machine, field, farmer, village = row
+        return self._build_job_record(job_orm, assignment, booking, machine, field, farmer, village)
+
     def save_job(self, job: JobRecord) -> JobRecord:
         job_int = _parse_int_id(job.id)
         if job_int is None:

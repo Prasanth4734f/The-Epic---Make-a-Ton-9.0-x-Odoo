@@ -12,6 +12,7 @@ import type {
   HourMeterCreateRequest,
   HourMeterRecord,
   JobCompleteRequest,
+  JobLogPlaceholder,
   JobStartRequest,
   ToolActionResponse,
   ToolCheckoutRequest,
@@ -89,6 +90,31 @@ class MockFieldToolsStore {
 
   listJobs(): AssignedJob[] {
     return structuredClone(this.jobs);
+  }
+
+  getBookingJobLog(bookingId: string): JobLogPlaceholder {
+    const job = this.jobs.find((item) => item.booking_id === bookingId);
+    if (!job) {
+      return {
+        booking_id: bookingId,
+        job_id: null,
+        assignment_id: null,
+        status: "pending",
+        message: "No field operation started yet",
+      };
+    }
+    return {
+      booking_id: bookingId,
+      job_id: job.id,
+      assignment_id: job.assignment_id,
+      status: job.status,
+      message: `Job is currently ${job.status}`,
+      started_at: job.started_at ?? null,
+      completed_at: job.completed_at ?? null,
+      completed_area: job.completed_area ?? null,
+      area_unit: job.area_unit ?? null,
+      farmer_confirmed: job.farmer_confirmed ?? null,
+    };
   }
 
   startJob(jobId: string, payload: JobStartRequest): AssignedJob {
@@ -344,6 +370,13 @@ export const fieldToolsService = {
       return mockStore.listJobs();
     }
     return requestJson<AssignedJob[]>("/operator/jobs");
+  },
+
+  async getBookingJobLog(bookingId: string): Promise<JobLogPlaceholder> {
+    if (getFieldToolsFeatureFlags().useMockData) {
+      return mockStore.getBookingJobLog(bookingId);
+    }
+    return requestJson<JobLogPlaceholder>(`/bookings/${bookingId}/job-log`);
   },
 
   async startJob(jobId: string, payload: JobStartRequest): Promise<AssignedJob> {

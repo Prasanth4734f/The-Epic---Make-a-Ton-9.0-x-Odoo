@@ -123,3 +123,17 @@ test("live API mode sends dharti_token Bearer header and surfaces error envelope
     process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS = "true";
   }
 });
+
+test("Sprint 1 Task 2: booking job-log placeholder returns pending or active job status", async () => {
+  process.env.NEXT_PUBLIC_USE_MOCK_FIELD_TOOLS = "true";
+
+  const pending = await fieldToolsService.getBookingJobLog("bkg-unstarted-999");
+  assert.equal(pending.booking_id, "bkg-unstarted-999");
+  assert.equal(pending.job_id, null);
+  assert.equal(pending.status, "pending");
+
+  const active = await fieldToolsService.getBookingJobLog("bkg-102");
+  assert.equal(active.booking_id, "bkg-102");
+  assert.equal(active.job_id, "job-102");
+  assert.equal(active.status, "in_progress");
+});

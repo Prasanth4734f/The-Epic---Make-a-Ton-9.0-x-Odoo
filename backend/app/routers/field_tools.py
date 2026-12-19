@@ -195,6 +195,19 @@ def list_operator_jobs(
     )
 
 
+@router.get("/bookings/{booking_id}/job-log")
+def get_booking_job_log(
+    booking_id: str,
+    actor: ActorContext = Depends(get_current_actor),
+    repo: FieldToolsRepository = Depends(get_repository),
+    config: FieldToolsConfig = Depends(get_field_tools_config),
+) -> JSONResponse:
+    return _execute(
+        lambda: _job_service(repo, config).get_job_log_for_booking(booking_id, actor),
+        success_message="Job log status retrieved",
+    )
+
+
 @router.post("/jobs/{job_id}/start")
 def start_job(
     job_id: str,

@@ -46,6 +46,8 @@ class FieldToolsRepository(Protocol):
 
     def get_job(self, job_id: str) -> Optional[JobRecord]: ...
 
+    def get_job_by_booking_id(self, booking_id: str) -> Optional[JobRecord]: ...
+
     def save_job(self, job: JobRecord) -> JobRecord: ...
 
     def add_hour_meter_record(self, record: HourMeterRecord) -> HourMeterRecord: ...
@@ -121,6 +123,13 @@ class InMemoryFieldToolsRepository:
         with self._lock:
             job = self._jobs.get(job_id)
             return job.model_copy(deep=True) if job else None
+
+    def get_job_by_booking_id(self, booking_id: str) -> Optional[JobRecord]:
+        with self._lock:
+            for job in self._jobs.values():
+                if job.booking_id == booking_id:
+                    return job.model_copy(deep=True)
+            return None
 
     def save_job(self, job: JobRecord) -> JobRecord:
         with self._lock:

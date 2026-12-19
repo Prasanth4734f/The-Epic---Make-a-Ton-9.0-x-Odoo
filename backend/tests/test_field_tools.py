@@ -766,3 +766,30 @@ def test_sprint1_task1_sqlalchemy_catalog_seed_idempotency():
         assert len({t.tool_code for t in all_tools}) == 6
     finally:
         db.close()
+
+
+def test_sprint1_task2_job_log_placeholder_for_booking(test_context):
+    client, _repo, actor_holder, _config = test_context
+
+    # Unauthenticated -> 401
+    actor_holder.actor = None
+    unauth = client.get("/api/v1/bookings/bkg-unassigned-999/job-log")
+    assert unauth.status_code == 401
+
+    # Farmer looking up a booking with no job yet -> pending placeholder
+    actor_holder.actor = FARMER
+    pending_res = client.get("/api/v1/bookings/bkg-unassigned-999/job-log")
+    assert pending_res.status_code == 200
+    pending_body = pending_res.json()
+    assert pending_body["success"] is True
+    assert pending_body["data"]["booking_id"] == "bkg-unassigned-999"
+    assert pending_body["data"]["job_id"] is None
+    assert pending_body["data"]["status"] == "pending"
+
+    # Farmer looking up a booking with an assigned job -> returns current status
+    assigned_res = client.get("/api/v1/bookings/bkg-101/job-log")
+    assert assigned_res.status_code == 200
+    assigned_body = assigned_res.json()
+    assert assigned_body["success"] is True
+    assert assigned_body["data"]["job_id"] == "job-101"
+    assert assigned_body["data"]["status"] == "assigned"

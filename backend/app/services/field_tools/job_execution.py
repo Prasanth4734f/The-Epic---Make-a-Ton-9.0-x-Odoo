@@ -12,12 +12,14 @@ from .schemas import (
     FieldToolsConfig,
     HourMeterReadingType,
     JobCompleteRequest,
+    JobLogPlaceholder,
     JobRecord,
     JobStartRequest,
     JobStatus,
 )
 from .validators import (
     READ_DASHBOARD_ROLES,
+    TOOL_VIEW_ROLES,
     get_authorized_job,
     normalize_utc,
     validate_finite_number,
@@ -60,6 +62,31 @@ class JobExecutionService:
             operator_id=target_operator_id,
             status=status,
             scheduled_date=scheduled_date,
+        )
+
+    def get_job_log_for_booking(self, booking_id: str, actor: ActorContext) -> JobLogPlaceholder:
+        """Read-only Sprint 1 JobLog lookup returning pending state when unstarted."""
+        if actor.role not in TOOL_VIEW_ROLES:
+            raise ForbiddenError("Role is not permitted to view job log status")
+
+        job = self._repo.get_job_by_booking_id(booking_id)
+        if job is None:
+            return JobLogPlaceholder(
+                booking_id=booking_id,
+                status="pending",
+                message="No field operation started yet",
+            )
+        return JobLogPlaceholder(
+            booking_id=booking_id,
+            job_id=job.id,
+            assignment_id=job.assignment_id,
+            status=job.status.value,
+            message=f"Job is currently {job.status.value}",
+            started_at=job.started_at,
+            completed_at=job.completed_at,
+            completed_area=job.completed_area,
+            area_unit=job.area_unit,
+            farmer_confirmed=job.farmer_confirmed,
         )
 
     def start_job(

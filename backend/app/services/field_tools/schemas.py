@@ -170,6 +170,21 @@ class JobRecord(BaseModel):
     fuel_logs: list[FuelLogRecord] = Field(default_factory=list)
 
 
+class JobLogPlaceholder(BaseModel):
+    """Read-only Sprint 1 JobLog status contract for farmer booking lookups."""
+
+    booking_id: str
+    job_id: Optional[str] = None
+    assignment_id: Optional[str] = None
+    status: str = "pending"
+    message: str = "No field operation started yet"
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    completed_area: Optional[float] = None
+    area_unit: Optional[str] = None
+    farmer_confirmed: Optional[bool] = None
+
+
 class JobStartRequest(BaseModel):
     started_at: Optional[datetime] = None
     start_hour_meter: Optional[float] = None

@@ -1,5 +1,5 @@
-import { OperatorDashboard } from "../../features/field-tools/components/OperatorDashboard";
+import { FieldToolApp } from "../../features/field-tools/components/FieldToolApp";
 
 export default function OperatorPage() {
-  return <OperatorDashboard />;
+  return <FieldToolApp />;
 }

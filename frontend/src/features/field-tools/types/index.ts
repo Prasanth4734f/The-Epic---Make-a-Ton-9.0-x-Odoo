@@ -178,3 +178,16 @@ export interface FieldToolsFeatureFlags {
   evidenceRefsEnabled: boolean;
   useMockData: boolean;
 }
+
+export interface JobLogPlaceholder {
+  booking_id: string;
+  job_id?: string | null;
+  assignment_id?: string | null;
+  status: string;
+  message: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+  completed_area?: number | null;
+  area_unit?: string | null;
+  farmer_confirmed?: boolean | null;
+}
