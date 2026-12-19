@@ -4,7 +4,9 @@ Owned by C4 (Prasanth). Enforces backend RBAC and Decimal financial precision.
 """
 
 from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
@@ -145,7 +147,7 @@ def get_booking_charge(
     computed = compute_booking_charge(db, booking, job, field)
     if not computed:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=422,
             detail={
                 "code": "CHARGE_UNAVAILABLE",
                 "message": "Active rate or required job measurement is missing for this booking",
@@ -189,7 +191,7 @@ def create_payment(
             )
         if job.booking_id != booking.id:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=422,
                 detail={
                     "code": "JOB_BOOKING_MISMATCH",
                     "message": "Specified job does not belong to the specified booking",
@@ -292,20 +294,108 @@ def list_transactions(
     return ok(data=items, message="Transaction history retrieved")
 
 
+@router.get("/finance/farmer-statement/{farmer_id}")
+def get_farmer_statement(
+    farmer_id: int,
+    _: User = Depends(require_roles(*FINANCE_WRITE_ROLES)),
+    db: Session = Depends(get_db),
+):
+    """Return itemized bookings, charges, payments, and net balance for a farmer."""
+    farmer = db.scalar(select(Farmer).where(Farmer.id == farmer_id))
+    if not farmer:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "FARMER_NOT_FOUND", "message": f"Farmer {farmer_id} not found"},
+        )
+
+    village = db.scalar(select(Village).where(Village.id == farmer.village_id))
+    bookings = db.scalars(
+        select(Booking).where(Booking.farmer_id == farmer.id).order_by(Booking.requested_date.desc())
+    ).all()
+    jobs_by_booking = {
+        j.booking_id: j
+        for j in db.scalars(select(Job).where(Job.booking_id.in_([b.id for b in bookings] or [-1]))).all()
+    }
+    fields_by_id = {
+        f.id: f
+        for f in db.scalars(select(Field).where(Field.farmer_id == farmer.id)).all()
+    }
+    payments = db.scalars(
+        select(Payment).where(Payment.farmer_id == farmer.id).order_by(Payment.created_at.desc())
+    ).all()
+
+    total_billed = Decimal("0.00")
+    items = []
+    for booking in bookings:
+        job = jobs_by_booking.get(booking.id)
+        field = fields_by_id.get(booking.field_id)
+        computed = compute_booking_charge(db, booking, job, field)
+        charge = computed[1] if computed else Decimal("0.00")
+        total_billed += charge
+        items.append(
+            {
+                "booking_id": booking.id,
+                "job_id": job.id if job else None,
+                "service_type": booking.service_type.value,
+                "unit_type": computed[2].unit_type.value if computed else None,
+                "quantity": str(computed[0]) if computed else "0",
+                "charge": str(_money(charge)),
+                "requested_date": booking.requested_date.isoformat(),
+            }
+        )
+
+    total_paid = _money(sum((p.amount for p in payments), Decimal("0.00")))
+    outstanding = _money(max(Decimal("0.00"), total_billed - total_paid))
+
+    return ok(
+        data={
+            "farmer_id": farmer.id,
+            "farmer_name": farmer.name,
+            "phone": farmer.phone,
+            "village_name": village.name if village else "",
+            "total_billed": str(_money(total_billed)),
+            "total_paid": str(total_paid),
+            "outstanding_dues": str(outstanding),
+            "bookings": items,
+            "payments": [PaymentOut.model_validate(p).model_dump(mode="json") for p in payments],
+        },
+        message="Farmer financial statement retrieved",
+    )
+
+
+def _period_cutoff(period: Literal["all", "today", "week", "season"]) -> datetime | None:
+    now = datetime.now(timezone.utc)
+    if period == "today":
+        return now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == "week":
+        return now - timedelta(days=7)
+    if period == "season":
+        return now - timedelta(days=120)
+    return None
+
+
 @router.get("/finance/summary")
 def get_finance_summary(
+    period: Literal["all", "today", "week", "season"] = Query(default="all"),
     _: User = Depends(require_roles(UserRole.OWNER)),
     db: Session = Depends(get_db),
 ):
     """Compute Owner financial summary: revenue, collections, village dues, and machine costs."""
-    bookings = db.scalars(select(Booking)).all()
+    cutoff = _period_cutoff(period)
+    booking_stmt = select(Booking)
+    payment_stmt = select(Payment)
+    if cutoff is not None:
+        booking_stmt = booking_stmt.where(Booking.requested_date >= cutoff)
+        payment_stmt = payment_stmt.where(Payment.created_at >= cutoff)
+
+    bookings = db.scalars(booking_stmt).all()
     jobs_by_booking = {j.booking_id: j for j in db.scalars(select(Job)).all()}
     fields_by_id = {f.id: f for f in db.scalars(select(Field)).all()}
     farmers_by_id = {f.id: f for f in db.scalars(select(Farmer)).all()}
     villages_by_id = {v.id: v for v in db.scalars(select(Village)).all()}
     assignments_by_booking = {a.booking_id: a for a in db.scalars(select(Assignment)).all()}
     machines_by_id = {m.id: m for m in db.scalars(select(Machine)).all()}
-    payments = db.scalars(select(Payment)).all()
+    payments = db.scalars(payment_stmt).all()
 
     total_billed = Decimal("0.00")
     total_fuel_cost = Decimal("0.00")

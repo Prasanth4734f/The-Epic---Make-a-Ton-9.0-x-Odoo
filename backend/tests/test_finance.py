@@ -17,6 +17,11 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from app.auth import hash_password
 from app.db import Base, get_db
 from app.main import app
+from app.notifications import (
+    build_booking_confirmation_hi,
+    build_payment_receipt_hi,
+    send_hindi_notification,
+)
 from app.models import (
     Assignment,
     Booking,
@@ -326,3 +331,63 @@ def test_financial_summary_accuracy(client: TestClient):
     assert Decimal(data["total_fuel_cost"]) == Decimal("900.00")
     assert data["by_village"][0]["village_name"] == "Sanwer"
     assert Decimal(data["by_village"][0]["outstanding_dues"]) == Decimal("3200.00")
+
+    week_res = client.get("/api/v1/finance/summary?period=week", headers={"Authorization": f"Bearer {owner_token}"})
+    assert week_res.status_code == 200
+    assert Decimal(week_res.json()["data"]["total_billed"]) == Decimal("5200.00")
+
+
+def test_owner_rate_update_and_transactions(client: TestClient):
+    owner_token = _login(client, "owner", "ownerpass")
+    upd = client.post(
+        "/api/v1/rates",
+        json={
+            "service_type": "SEED_DRILL",
+            "unit_type": "ACRE",
+            "unit_rate": "950.00",
+            "is_provisional": False,
+        },
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert upd.status_code == 201
+    assert upd.json()["data"]["is_provisional"] is False
+
+    rates_res = client.get("/api/v1/rates", headers={"Authorization": f"Bearer {owner_token}"})
+    seed_rates = [r for r in rates_res.json()["data"] if r["service_type"] == "SEED_DRILL"]
+    assert len(seed_rates) == 1
+    assert Decimal(seed_rates[0]["unit_rate"]) == Decimal("950.00")
+
+    client.post(
+        "/api/v1/payments",
+        json={
+            "booking_id": 1,
+            "job_id": 1,
+            "amount": "1000.00",
+            "payment_method": "UPI",
+            "idempotency_key": "pay-tx-001",
+        },
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    tx_res = client.get("/api/v1/finance/transactions", headers={"Authorization": f"Bearer {owner_token}"})
+    assert tx_res.status_code == 200
+    assert len(tx_res.json()["data"]) == 1
+    assert tx_res.json()["data"][0]["village_name"] == "Sanwer"
+
+
+def test_farmer_statement_and_notifications(client: TestClient):
+    owner_token = _login(client, "owner", "ownerpass")
+    stmt = client.get("/api/v1/finance/farmer-statement/1", headers={"Authorization": f"Bearer {owner_token}"})
+    assert stmt.status_code == 200
+    assert stmt.json()["data"]["farmer_name"] == "Ramesh"
+    assert Decimal(stmt.json()["data"]["total_billed"]) == Decimal("5200.00")
+    assert len(stmt.json()["data"]["bookings"]) == 2
+
+    missing = client.get("/api/v1/finance/farmer-statement/999", headers={"Authorization": f"Bearer {owner_token}"})
+    assert missing.status_code == 404
+
+    msg = build_booking_confirmation_hi("रमेश", "रोटावेटर", 1)
+    receipt = build_payment_receipt_hi("रमेश", Decimal("1500.00"), 1)
+    res1 = send_hindi_notification("9826011111", msg)
+    res2 = send_hindi_notification("9826011111", receipt)
+    assert res1.delivered and res2.delivered
+    assert "₹1500.00" in res2.message_hi
