@@ -1,0 +1,386 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  apiFetch,
+  ApiError,
+  AuthTokenResponse,
+  FinanceSummary,
+  PaymentMethod,
+  RateItem,
+  setStoredToken,
+  TransactionItem,
+  UserProfile,
+} from "@/lib/api";
+
+const formatINR = (val: string | number) =>
+  `₹${Number(val).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+export default function OwnerLedger() {
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [username, setUsername] = useState("owner");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const [rates, setRates] = useState<RateItem[]>([]);
+  const [summary, setSummary] = useState<FinanceSummary | null>(null);
+  const [transactions, setTransactions] = useState<TransactionItem[]>([]);
+
+  // Payment form state
+  const [bookingId, setBookingId] = useState("1");
+  const [amount, setAmount] = useState("");
+  const [method, setMethod] = useState<PaymentMethod>("UPI");
+  const [note, setNote] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadFinanceData = useCallback(async (currentUser: UserProfile) => {
+    const rateList = await apiFetch<RateItem[]>("/rates");
+    setRates(rateList);
+
+    if (currentUser.role === "OWNER" || currentUser.role === "DISPATCHER") {
+      const txList = await apiFetch<TransactionItem[]>("/finance/transactions");
+      setTransactions(txList);
+    }
+    if (currentUser.role === "OWNER") {
+      const sum = await apiFetch<FinanceSummary>("/finance/summary");
+      setSummary(sum);
+    }
+  }, []);
+
+  useEffect(() => {
+    apiFetch<UserProfile>("/auth/me")
+      .then(async (u) => {
+        setUser(u);
+        await loadFinanceData(u);
+      })
+      .catch(() => setUser(null))
+      .finally(() => setAuthLoading(false));
+  }, [loadFinanceData]);
+
+  async function handleLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    try {
+      const res = await apiFetch<AuthTokenResponse>("/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
+      });
+      setStoredToken(res.access_token);
+      setUser(res.user);
+      setPassword("");
+      await loadFinanceData(res.user);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Login failed");
+    }
+  }
+
+  async function handleLogout() {
+    try {
+      await apiFetch("/auth/logout", { method: "POST" });
+    } finally {
+      setStoredToken(null);
+      setUser(null);
+      setSummary(null);
+      setTransactions([]);
+    }
+  }
+
+  async function handleRecordPayment(e: React.FormEvent) {
+    e.preventDefault();
+    if (!user) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      const idempotencyKey = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      await apiFetch("/payments", {
+        method: "POST",
+        body: JSON.stringify({
+          booking_id: Number(bookingId),
+          amount,
+          payment_method: method,
+          idempotency_key: idempotencyKey,
+          reference_note: note || null,
+        }),
+      });
+      setAmount("");
+      setNote("");
+      await loadFinanceData(user);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to record payment");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (authLoading) {
+    return <div className="p-8 text-sm text-stone-600">Checking session...</div>;
+  }
+
+  if (!user) {
+    return (
+      <div className="mx-auto mt-12 max-w-md rounded-xl border border-stone-200 bg-white p-6 shadow-sm">
+        <h1 className="text-xl font-semibold text-stone-900">Dharti Finance & Owner Portal</h1>
+        <p className="mt-1 text-sm text-stone-600">Sign in to access financial summaries and payments.</p>
+        {error && (
+          <div className="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-700">{error}</div>
+        )}
+        <form onSubmit={handleLogin} className="mt-5 space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-stone-700">Username</label>
+            <input
+              type="text"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              className="mt-1 w-full rounded-md border border-stone-300 px-3 py-2 text-sm"
+              required
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-stone-700">Password</label>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="mt-1 w-full rounded-md border border-stone-300 px-3 py-2 text-sm"
+              required
+            />
+          </div>
+          <button
+            type="submit"
+            className="w-full rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800"
+          >
+            Sign In
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-6 p-6">
+      <header className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
+        <div>
+          <h1 className="text-2xl font-bold text-stone-900">Dharti Owner & Finance Ledger</h1>
+          <p className="text-sm text-stone-600">
+            Signed in as <span className="font-medium">{user.full_name}</span> ({user.role})
+          </p>
+        </div>
+        <button
+          onClick={handleLogout}
+          className="rounded-md border border-stone-300 px-3 py-1.5 text-sm font-medium text-stone-700 hover:bg-stone-100"
+        >
+          Logout
+        </button>
+      </header>
+
+      {error && (
+        <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>
+      )}
+
+      {summary && (
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium uppercase text-stone-500">Total Billed</p>
+            <p className="mt-1 text-2xl font-bold text-stone-900">{formatINR(summary.total_billed)}</p>
+          </div>
+          <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium uppercase text-stone-500">Total Collected</p>
+            <p className="mt-1 text-2xl font-bold text-emerald-700">{formatINR(summary.total_collected)}</p>
+          </div>
+          <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium uppercase text-stone-500">Outstanding Dues</p>
+            <p className="mt-1 text-2xl font-bold text-amber-700">{formatINR(summary.outstanding_dues)}</p>
+          </div>
+          <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
+            <p className="text-xs font-medium uppercase text-stone-500">Fuel Running Cost</p>
+            <p className="mt-1 text-2xl font-bold text-stone-800">{formatINR(summary.total_fuel_cost)}</p>
+          </div>
+        </section>
+      )}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
+          <h2 className="text-lg font-semibold text-stone-900">Active Service Rates</h2>
+          <p className="text-xs text-stone-500">Provisional rates pending final business owner sign-off</p>
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-stone-200 text-xs uppercase text-stone-500">
+                <tr>
+                  <th className="py-2">Service</th>
+                  <th className="py-2">Rate</th>
+                  <th className="py-2">Unit</th>
+                  <th className="py-2">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {rates.map((r) => (
+                  <tr key={r.id}>
+                    <td className="py-2 font-medium">{r.service_type.replaceAll("_", " ")}</td>
+                    <td className="py-2">{formatINR(r.unit_rate)}</td>
+                    <td className="py-2">/ {r.unit_type}</td>
+                    <td className="py-2">
+                      <span className="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-800">
+                        {r.is_provisional ? "Provisional" : "Confirmed"}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {(user.role === "OWNER" || user.role === "DISPATCHER") && (
+          <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-semibold text-stone-900">Record Payment</h2>
+            <form onSubmit={handleRecordPayment} className="mt-4 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-stone-700">Booking ID</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={bookingId}
+                    onChange={(e) => setBookingId(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-stone-300 px-3 py-1.5 text-sm"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-stone-700">Amount (₹)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    value={amount}
+                    onChange={(e) => setAmount(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-stone-300 px-3 py-1.5 text-sm"
+                    required
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-stone-700">Method</label>
+                  <select
+                    value={method}
+                    onChange={(e) => setMethod(e.target.value as PaymentMethod)}
+                    className="mt-1 w-full rounded-md border border-stone-300 px-3 py-1.5 text-sm"
+                  >
+                    <option value="UPI">UPI</option>
+                    <option value="CASH">Cash</option>
+                    <option value="MANDI_CREDIT">Mandi Credit</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-stone-700">Reference Note</label>
+                  <input
+                    type="text"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="Optional"
+                    className="mt-1 w-full rounded-md border border-stone-300 px-3 py-1.5 text-sm"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="rounded-md bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                {submitting ? "Recording..." : "Save Payment"}
+              </button>
+            </form>
+          </section>
+        )}
+      </div>
+
+      {summary && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-semibold text-stone-900">Outstanding Dues by Village</h2>
+            <table className="mt-3 w-full text-left text-sm">
+              <thead className="border-b border-stone-200 text-xs uppercase text-stone-500">
+                <tr>
+                  <th className="py-2">Village</th>
+                  <th className="py-2">Billed</th>
+                  <th className="py-2">Paid</th>
+                  <th className="py-2">Dues</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {summary.by_village.map((v) => (
+                  <tr key={v.village_id}>
+                    <td className="py-2 font-medium">{v.village_name}</td>
+                    <td className="py-2">{formatINR(v.total_billed)}</td>
+                    <td className="py-2">{formatINR(v.total_paid)}</td>
+                    <td className="py-2 font-semibold text-amber-700">{formatINR(v.outstanding_dues)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+
+          <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
+            <h2 className="text-lg font-semibold text-stone-900">Machine Revenue & Fuel Cost</h2>
+            <table className="mt-3 w-full text-left text-sm">
+              <thead className="border-b border-stone-200 text-xs uppercase text-stone-500">
+                <tr>
+                  <th className="py-2">Machine</th>
+                  <th className="py-2">Jobs</th>
+                  <th className="py-2">Revenue</th>
+                  <th className="py-2">Fuel Cost</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {summary.by_machine.map((m) => (
+                  <tr key={m.machine_id}>
+                    <td className="py-2 font-medium">
+                      {m.machine_code} — {m.machine_name}
+                    </td>
+                    <td className="py-2">{m.jobs_completed}</td>
+                    <td className="py-2 text-emerald-700">{formatINR(m.total_revenue)}</td>
+                    <td className="py-2">{formatINR(m.total_fuel_cost)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        </div>
+      )}
+
+      {transactions.length > 0 && (
+        <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
+          <h2 className="text-lg font-semibold text-stone-900">Recent Transactions</h2>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-stone-200 text-xs uppercase text-stone-500">
+                <tr>
+                  <th className="py-2">ID</th>
+                  <th className="py-2">Farmer</th>
+                  <th className="py-2">Village</th>
+                  <th className="py-2">Service</th>
+                  <th className="py-2">Method</th>
+                  <th className="py-2">Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {transactions.map((t) => (
+                  <tr key={t.payment_id}>
+                    <td className="py-2">#{t.payment_id}</td>
+                    <td className="py-2 font-medium">{t.farmer_name}</td>
+                    <td className="py-2">{t.village_name}</td>
+                    <td className="py-2">{t.service_type.replaceAll("_", " ")}</td>
+                    <td className="py-2">{t.payment_method}</td>
+                    <td className="py-2 font-semibold text-emerald-700">{formatINR(t.amount)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
