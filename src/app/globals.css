@@ -1,0 +1,51 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body {
+    background-color: #F7F8F3;
+    color: #171E19;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+@layer components {
+  .dharti-card {
+    @apply bg-white rounded-2xl border border-cream-300/80 shadow-card-3d transition-all duration-200;
+  }
+  .dharti-card-hover {
+    @apply dharti-card hover:-translate-y-0.5 hover:border-forest-300/60;
+  }
+  .dharti-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-forest-800 px-4 py-2.5 text-sm font-semibold text-white shadow-btn-3d transition-all hover:bg-forest-700 active:translate-y-0.5 disabled:opacity-50 disabled:cursor-not-allowed;
+  }
+  .dharti-btn-lime {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-limeaccent-400 px-4 py-2.5 text-sm font-bold text-forest-950 shadow-lime-3d transition-all hover:bg-limeaccent-300 active:translate-y-0.5 disabled:opacity-50;
+  }
+  .dharti-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-cream-100 border border-cream-300 px-4 py-2 text-sm font-semibold text-charcoal-800 transition-all hover:bg-cream-200;
+  }
+  .dharti-input {
+    @apply w-full rounded-xl border border-cream-300 bg-cream-50 px-3.5 py-2.5 text-sm text-charcoal-900 placeholder:text-charcoal-500/60 focus:border-forest-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-limeaccent-300/50 transition;
+  }
+  .dharti-label {
+    @apply block text-xs font-semibold uppercase tracking-wide text-charcoal-600 mb-1.5;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #C9CFC0;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #9AA58E;
+}

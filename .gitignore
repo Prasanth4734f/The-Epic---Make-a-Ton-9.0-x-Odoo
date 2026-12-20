@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Next.js build output
+.next/
+out/
+build/
+
+# Environment variables & secrets (NEVER commit)
+.env
+.env.local
+.env.*.local
+
+# SQLite transient WAL/SHM & local backups
+data/backups/
+backups/
+data/*.db-shm
+data/*.db-wal
+
+# TypeScript / Debug / OS
+tsconfig.tsbuildinfo
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
