@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createNotification, getOrCreateWallet, logAudit, withTransaction } from "@/lib/db";
+import { adjustWallet, createNotification, logAudit, withTransaction } from "@/lib/db";
 import { requireRole } from "@/lib/auth";
 
 const verifySchema = z.object({
@@ -140,31 +140,25 @@ export async function POST(req: Request) {
       } | undefined;
       if (!farmer) throw new Error("NOTFOUND:Farmer not found");
 
-      const wallet = getOrCreateWallet(db, "FARMER", targetFarmerId);
-      const newBalance = Number((Number(wallet.balance) + d.amount).toFixed(2));
-
-      db.prepare("UPDATE wallets SET balance = ?, updated_at = datetime('now') WHERE id = ?").run(newBalance, wallet.id);
-
-      db.prepare(`
-        INSERT INTO wallet_transactions (wallet_id, txn_type, amount, balance_after, description, created_by)
-        VALUES (?, 'CREDIT', ?, ?, ?, ?)
-      `).run(
-        wallet.id,
-        d.amount,
-        newBalance,
-        `Razorpay Wallet Top-Up (${d.razorpay_payment_id} · Order: ${d.razorpay_order_id})`,
-        auth.userId
-      );
+      const walletRes = adjustWallet(db, {
+        ownerType: "FARMER",
+        ownerId: targetFarmerId,
+        txnType: "CREDIT",
+        amount: d.amount,
+        description: `Razorpay Wallet Top-Up (${d.razorpay_payment_id} · Order: ${d.razorpay_order_id})`,
+        createdBy: auth.userId,
+      });
+      const newBalance = walletRes.balanceAfter;
 
       createNotification(
         db, farmer.user_id, null,
         `Wallet Top-Up Successful: ₹${d.amount}`,
         `₹${d.amount} added via Razorpay (${d.razorpay_payment_id}). New balance: ₹${newBalance}.`,
         `वॉलेट रिचार्ज सफल: ₹${d.amount} (${d.razorpay_payment_id})। नया बैलेंस: ₹${newBalance}।`,
-        "WALLET", "wallets", wallet.id
+        "WALLET", "wallets", walletRes.walletId
       );
 
-      logAudit(db, auth.userId, "RAZORPAY_WALLET_TOPUP", "wallets", wallet.id, {
+      logAudit(db, auth.userId, "RAZORPAY_WALLET_TOPUP", "wallets", walletRes.walletId, {
         farmer_code: farmer.farmer_code, amount: d.amount, orderId: d.razorpay_order_id, razorpayPaymentId: d.razorpay_payment_id, walletBalance: newBalance,
       });
 
